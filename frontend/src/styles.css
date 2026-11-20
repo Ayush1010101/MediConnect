@@ -63,6 +63,7 @@ p { line-height: 1.6; color: var(--muted-ink); }
 .text-button { border: 0; background: none; color: var(--accent-hover); font-weight: 750; padding: 8px; }
 .text-button:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 .text-button svg { vertical-align: middle; margin-inline-end: 4px; }
+.phone-field > .text-button { padding-inline: 0; font-size: .85rem; }
 .danger { color: #933f3a; }
 .danger-outline { color: #a33f40; border-color: #eacaca; }
 .inline-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
@@ -610,6 +611,7 @@ button.urgent-visit:hover { background: #f1f8f4; border-color: #8eb9ab; }
 .doctor-card-top { margin-bottom: 13px; min-height: 55px; }
 .doctor-card h3 { font-size: 1.1rem; }
 .doctor-meta { margin-bottom: 0; padding-bottom: 14px; }
+.doctor-meta svg { flex: none; }
 .doctor-card-bottom { margin-top: 12px; align-items: baseline; flex-wrap: wrap; }
 .doctor-price { color: var(--ink); font-size: .94rem; white-space: nowrap; }
 .doctor-specialty, .card-link { color: var(--accent-hover); }

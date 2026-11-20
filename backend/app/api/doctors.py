@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 
@@ -6,7 +7,7 @@ from pymongo.errors import DuplicateKeyError, OperationFailure
 
 from .. import prescriptions
 from ..db import MongoStore, as_utc, get_store, utcnow
-from ..holds import expire_doctor_holds
+from ..holds import expire_doctor_holds, expire_hold
 from ..models import Appointment, DoctorProfile, Review, Slot, User
 from ..schemas import DoctorUpdate, SlotInput
 from ..security import require_role
@@ -29,7 +30,7 @@ def list_doctors(specialty: str = "", city: str = "", max_fee: int | None = Quer
             return []
         start = as_utc(datetime.combine(available_on, time.min, INDIA_TIME))
         start_range.update({"$gte": start, "$lt": start + timedelta(days=1)})
-    items = []
+    candidates = []
     for profile in profiles:
         if specialty not in profile.specialty.casefold() or city not in profile.city.casefold():
             continue
@@ -39,14 +40,35 @@ def list_doctors(specialty: str = "", city: str = "", max_fee: int | None = Quer
         fees = {"clinic": profile.clinic_fee_paise, "online": profile.online_fee_paise}
         modes = [kind for kind, fee in fees.items()
                  if (mode is None or mode == kind) and (max_fee is None or fee <= max_fee * 100)]
-        if modes and (mode or available_on):
-            expire_doctor_holds(db, profile.user_id)
-            slots = db.find(Slot, {"doctor_id": profile.user_id, "status": "available", "start_at": start_range,
-                                  "mode": {"$in": modes}})
-            scheduled_modes = {slot.mode for slot in slots}
-            modes = [kind for kind in modes if kind in scheduled_modes]
         if modes:
-            items.append({**doctor_dict(db, profile, user), "matching_modes": modes})
+            candidates.append((profile, user, modes))
+    if not candidates:
+        return []
+
+    slot_range = {"doctor_id": {"$in": [profile.user_id for profile, _, _ in candidates]}, "start_at": start_range}
+    if mode:
+        slot_range["mode"] = mode
+    for slot in db.find(Slot, {**slot_range, "status": "held", "held_until": {"$lte": now}}):
+        expire_hold(db, slot)
+    next_starts = defaultdict(dict)
+    for row in db.database.slots.aggregate([
+        {"$match": {**slot_range, "status": "available"}},
+        {"$group": {"_id": {"doctor_id": "$doctor_id", "mode": "$mode"}, "start_at": {"$min": "$start_at"}}},
+    ]):
+        key = row["_id"]
+        next_starts[key["doctor_id"]][key["mode"]] = as_utc(row["start_at"])
+
+    items = []
+    for profile, user, modes in candidates:
+        starts = next_starts[profile.user_id]
+        scheduled_modes = [kind for kind in modes if kind in starts]
+        if (mode or available_on) and not scheduled_modes:
+            continue
+        next_mode = min(scheduled_modes, key=starts.__getitem__, default=None)
+        next_slot = {"mode": next_mode, "start_at": starts[next_mode]} if next_mode else None
+        items.append({**doctor_dict(db, profile, user),
+                      "matching_modes": scheduled_modes if mode or available_on else modes,
+                      "next_available_slot": next_slot})
     return items
 
 
@@ -70,8 +92,9 @@ def public_slots(doctor_id: int, db: MongoStore = Depends(get_store)):
     if not profile or profile.verification_status != "published" or not visible_doctor_user(db, profile):
         raise HTTPException(404, "Doctor not found")
     expire_doctor_holds(db, doctor_id)
-    slots = db.find(Slot, {"doctor_id": doctor_id, "status": "available"}, sort=[("start_at", 1)])
-    return [slot_dict(slot) for slot in slots if as_utc(slot.start_at) > utcnow()]
+    slots = db.find(Slot, {"doctor_id": doctor_id, "status": "available", "start_at": {"$gt": utcnow()}},
+                    sort=[("start_at", 1)])
+    return [slot_dict(slot) for slot in slots]
 
 
 @router.get("/doctor/profile")

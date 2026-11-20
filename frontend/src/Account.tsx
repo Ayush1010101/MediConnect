@@ -6,9 +6,17 @@ import { api, ApiError, post } from './api'
 import type { ContactChannel, DoctorRegistration, RegistryLookup, User } from './api'
 import { ActionButton } from './ui'
 
-type AuthState = { user: User | null; setUser: (user: User | null) => void }
-export const AuthContext = createContext<AuthState>({ user: null, setUser: () => {} })
+type AuthState = { user: User | null; pendingVerification: User | null; setAccount: (account: User | null) => void }
+export const AuthContext = createContext<AuthState>({ user: null, pendingVerification: null, setAccount: () => {} })
 export const useAuth = () => useContext(AuthContext)
+
+export async function fetchAccount(signal?: AbortSignal): Promise<User | null> {
+  try { return await api<User>('/auth/me', { signal }) }
+  catch (err) { if (!(err instanceof ApiError) || err.status !== 401) throw err }
+
+  try { return await api<User>('/auth/verification', { signal }) }
+  catch (err) { if (err instanceof ApiError && err.status === 401) return null; throw err }
+}
 
 export function accountPath(page: 'login' | 'signup' | 'verify-contacts' | 'forgot-password', next = '') {
   return `/${page}${next ? `?${new URLSearchParams({ next })}` : ''}`
@@ -17,12 +25,12 @@ export function accountPath(page: 'login' | 'signup' | 'verify-contacts' | 'forg
 function useReturnPath() {
   const [params] = useSearchParams()
   const next = params.get('next') ?? ''
-  return /^\/(?:doctors\/\d+|meeting\/\d+|dashboard|admin(?:\/(?:appointments|slots|accounts|doctors|transactions))?)(?:\?|$)/.test(next) ? next : ''
+  return /^\/(?:doctors\/\d+|meeting\/\d+|urgent(?:\/(?:manage|meeting\/\d+))?|dashboard|admin(?:\/(?:appointments|slots|accounts|doctors|transactions))?)(?:\?|$)/.test(next) ? next : ''
 }
 
 function accountDestination(user: User, next: string) {
-  if (user.role === 'admin') return next || '/admin'
-  const destination = /^\/admin(?:[/?]|$)/.test(next) ? '/dashboard' : next || '/dashboard'
+  const destination = user.role === 'admin' ? next || '/admin'
+    : /^\/admin(?:[/?]|$)/.test(next) ? '/dashboard' : next || '/dashboard'
   return user.verification_required ? accountPath('verify-contacts', destination) : destination
 }
 
@@ -35,19 +43,20 @@ function AccountLayout({ title, description, children }: { title: string; descri
 }
 
 export function Login() {
-  const { setUser, user } = useAuth()
+  const { setAccount, user, pendingVerification } = useAuth()
   const next = useReturnPath()
   const { state } = useLocation()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  if (user) return <Navigate to={accountDestination(user, next)} state={state} replace />
+  const account = user ?? pendingVerification
+  if (account) return <Navigate to={accountDestination(account, next)} state={state} replace />
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setBusy(true)
     setError('')
     const data = Object.fromEntries(new FormData(event.currentTarget))
-    try { setUser(await post<User>('/auth/login', data)) }
+    try { setAccount(await post<User>('/auth/login', data)) }
     catch (err) { setError((err as Error).message) }
     finally { setBusy(false) }
   }
@@ -62,11 +71,6 @@ export function Login() {
       <ActionButton className="button full" pending={busy} pendingLabel="Signing in…">Sign in <ArrowRight size={17} aria-hidden="true" /></ActionButton>
     </form>
     <p className="auth-switch">New to MediConnect? <Link to={accountPath('signup', next)} state={state}>Create an account</Link></p>
-    <section className="guest-entry" aria-labelledby="guest-entry-title">
-      <h2 id="guest-entry-title">Guest appointments</h2>
-      <Link className="outline-button full" to="/urgent">Book an urgent appointment <ArrowRight size={17} /></Link>
-      <Link className="text-button" to="/urgent/manage">Manage a guest booking</Link>
-    </section>
   </AccountLayout>
 }
 
@@ -194,14 +198,15 @@ export function Signup() {
   const [params, setParams] = useSearchParams()
   const { state } = useLocation()
   const role = params.get('role') === 'doctor' ? 'doctor' : 'patient'
-  const { setUser, user } = useAuth()
+  const { setAccount, user, pendingVerification } = useAuth()
   const next = useReturnPath()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [registration, setRegistration] = useState(registrationFields)
   const [search, setSearch] = useState<RegistrationSearch | null>(null)
   const searchVersion = useRef(0)
-  if (user) return <Navigate to={accountDestination(user, next)} state={state} replace />
+  const account = user ?? pendingVerification
+  if (account) return <Navigate to={accountDestination(account, next)} state={state} replace />
 
   const searchReady = registration.full_name.trim().length >= 2
     && registration.council.trim().length >= 3 && /[a-z0-9]/i.test(registration.council)
@@ -244,14 +249,14 @@ export function Signup() {
     const confirmRegistryMatch = search?.state === 'result' && search.confirmed
       && Object.entries(search.details).every(([key, value]) => data[key] === value)
     const payload = role === 'doctor' ? { ...data, confirm_registry_match: confirmRegistryMatch } : data
-    try { setUser(await post<User>(`/auth/${role}-signup`, payload)) }
+    try { setAccount(await post<User>(`/auth/${role}-signup`, payload)) }
     catch (err) { setError((err as Error).message) }
     finally { setBusy(false) }
   }
 
   return <div className="signup-stage"><div className="signup-shell shell">
     <div className="page-intro"><h1>{role === 'doctor' ? 'Register as a doctor' : 'Create a patient account'}</h1>
-      <p>After you submit, verify your email and mobile number.</p></div>
+      <p>Verify your email and mobile number to activate your account.</p></div>
     <div className="signup-tabs" role="group" aria-label="Account type">
       <button type="button" aria-pressed={role === 'patient'} className={role === 'patient' ? 'active' : ''} disabled={busy} onClick={() => switchRole('patient')}>Patient</button>
       <button type="button" aria-pressed={role === 'doctor'} className={role === 'doctor' ? 'active' : ''} disabled={busy} onClick={() => switchRole('doctor')}>Doctor</button>
@@ -263,7 +268,7 @@ export function Signup() {
           <Field label="Full name" name="full_name" autoComplete="name" maxLength={120} required
             value={registration.full_name} onChange={event => changeRegistration('full_name', event.target.value)} />
           <Field label="Email address" name="email" type="email" autoComplete="email" maxLength={320} required />
-          <Field label="Mobile number" name="phone" type="tel" autoComplete="tel" maxLength={32} placeholder="+91 98765 43210" required />
+          <PhoneField label="Mobile number" name="phone" />
           <PasswordField creating />
         </div>
       </div>
@@ -322,7 +327,7 @@ export function Signup() {
         </div>
       </>}
       {error && <ErrorBox message={error} />}
-      <ActionButton className="button" pending={busy} pendingLabel="Creating account…">Continue to verification <ArrowRight size={17} aria-hidden="true" /></ActionButton>
+      <ActionButton className="button" pending={busy} pendingLabel="Starting verification…">Continue to verification <ArrowRight size={17} aria-hidden="true" /></ActionButton>
       <p className="auth-switch">Already have an account? <Link to={accountPath('login', next)} state={state}>Sign in</Link></p>
     </form>
   </div></div>
@@ -331,26 +336,27 @@ export function Signup() {
 const contactLabels = { email: 'Email address', phone: 'Mobile number' }
 
 export function VerifyContacts() {
-  const { user } = useAuth()
+  const { user, pendingVerification } = useAuth()
   const next = useReturnPath()
   const { state } = useLocation()
-  if (!user) return <Navigate to={accountPath('login', next)} state={state} replace />
-  if (!user.verification_required) return <Navigate to={accountDestination(user, next)} state={state} replace />
+  if (user) return <Navigate to={accountDestination(user, next)} state={state} replace />
+  if (!pendingVerification) return <Navigate to={accountPath('login', next)} state={state} replace />
 
-  const channel = user.contacts.email.verified ? 'phone' : 'email'
-  return <AccountLayout title="Verify your contact details" description="Confirm your email and mobile number to finish setting up your account.">
+  const channel = pendingVerification.contacts.email.verified ? 'phone' : 'email'
+  return <AccountLayout title="Verify your contact details" description="Confirm both your email and mobile number to sign in and use MediConnect services.">
     <ol className="contact-progress" aria-label="Verification progress">
       {(['email', 'phone'] as const).map(item => <li key={item} aria-current={channel === item ? 'step' : undefined}>
-        {user.contacts[item].verified ? <Check size={17} /> : item === 'email' ? <Mail size={17} /> : <Smartphone size={17} />}
-        <span>{contactLabels[item]}{user.contacts[item].verified && <span className="visually-hidden"> verified</span>}</span>
+        {pendingVerification.contacts[item].verified ? <Check size={17} /> : item === 'email' ? <Mail size={17} /> : <Smartphone size={17} />}
+        <span>{contactLabels[item]}{pendingVerification.contacts[item].verified && <span className="visually-hidden"> verified</span>}</span>
       </li>)}
     </ol>
-    <ContactStep key={channel} user={user} channel={channel} />
+    <ContactStep key={channel} user={pendingVerification} channel={channel} />
+    <p className="auth-switch"><Link to="/doctors">Browse doctors and available times</Link></p>
   </AccountLayout>
 }
 
 function ContactStep({ user, channel }: { user: User; channel: ContactChannel }) {
-  const { setUser } = useAuth()
+  const { setAccount } = useAuth()
   const status = user.contacts[channel]
   const [editing, setEditing] = useState(false)
   const [pendingAction, setPendingAction] = useState<'send' | 'verify' | 'edit' | null>(null)
@@ -382,7 +388,7 @@ function ContactStep({ user, channel }: { user: User; channel: ContactChannel })
         ? await api<User>(endpoint, { method: 'PUT', body: JSON.stringify(fields) })
         : await post<User>(`${endpoint}/${action}`, fields)
       setNow(Date.now())
-      setUser(updated)
+      setAccount(updated)
       if (action === 'send') {
         setCode('')
         setNotice(`Check your ${transport} for the code. It expires in 10 minutes.`)
@@ -396,9 +402,9 @@ function ContactStep({ user, channel }: { user: User; channel: ContactChannel })
       }
     } catch (err) {
       setError((err as Error).message)
-      if (err instanceof ApiError && (err.status === 409 || (action === 'verify' && err.status === 429)
+      if (err instanceof ApiError && (err.status === 401 || err.status === 409 || (action === 'verify' && err.status === 429)
         || (action === 'send' && err.status === 503))) {
-        try { setUser(await api<User>('/auth/me')) } catch { /* Keep the actionable error visible. */ }
+        try { setAccount(await fetchAccount()) } catch { /* Keep the actionable error visible. */ }
       }
     } finally { setPendingAction(null) }
   }
@@ -410,7 +416,9 @@ function ContactStep({ user, channel }: { user: User; channel: ContactChannel })
     {notice && <p className="contact-notice" role="status">{notice}</p>}
     {error && <ErrorBox message={error} />}
     {editing ? <form className="account-form" onSubmit={event => void submit('edit', event)}>
-      <Field label={`New ${contactLabels[channel].toLowerCase()}`} name="value" defaultValue={user[channel]} type={channel === 'email' ? 'email' : 'tel'} maxLength={channel === 'email' ? 320 : 32} required />
+      {channel === 'phone'
+        ? <PhoneField label="New mobile number" name="value" defaultValue={user.phone} />
+        : <Field label="New email address" name="value" defaultValue={user.email} type="email" maxLength={320} required />}
       <Field label="Current password" name="password" type="password" autoComplete="current-password" maxLength={128} required />
       <ActionButton className="button full" pending={pendingAction === 'edit'} pendingLabel="Saving changes…">Save changes</ActionButton>
     </form> : validCode ? <form className="account-form" onSubmit={event => void submit('verify', event)}>
@@ -430,6 +438,39 @@ function ContactStep({ user, channel }: { user: User; channel: ContactChannel })
 
 export function Field({ label, name, wide, ...props }: { label: string; name: string; wide?: boolean } & InputHTMLAttributes<HTMLInputElement>) {
   return <label className={wide ? 'wide' : ''}>{label}<input name={name} {...props} /></label>
+}
+
+export function PhoneField({ label, name, defaultValue = '' }: { label: string; name: string; defaultValue?: string }) {
+  const compact = defaultValue.replace(/[ ().-]/g, '')
+  const [international, setInternational] = useState(compact.startsWith('+') && !compact.startsWith('+91'))
+  const [value, setValue] = useState(compact.replace(/^\+91(?=[0-9]{10}$)/, ''))
+
+  function switchFormat() {
+    setValue(international
+      ? value.match(/^\+91([0-9]{10})$/)?.[1] ?? ''
+      : value ? `+91${value}` : '')
+    setInternational(!international)
+  }
+
+  return <div className="phone-field">
+    <Field label={international ? label : `${label} (+91)`} name={name} type="tel" value={value} required
+      autoComplete={international ? 'tel' : 'tel-national'} inputMode={international ? 'tel' : 'numeric'}
+      placeholder={international ? 'Include country code' : '10 digits'}
+      maxLength={international ? 32 : 10} pattern={international ? undefined : '[6-9][0-9]{9}'}
+      onChange={event => setValue(international ? event.target.value : event.target.value.replace(/[^0-9]/g, '').slice(0, 10))}
+      onPaste={event => {
+        if (international) return
+        const pasted = event.clipboardData.getData('text').replace(/[ ().-]/g, '')
+        const number = pasted.match(/^(?:\+?91)?([0-9]{10})$/)?.[1]
+        if (number || pasted.startsWith('+') || pasted.length > 10) {
+          event.preventDefault()
+          if (number) setValue(number)
+        }
+      }} />
+    <button type="button" className="text-button" onClick={switchFormat}>
+      {international ? 'Use a 10-digit Indian number' : 'Use an international number'}
+    </button>
+  </div>
 }
 
 export function ErrorBox({ message }: { message: string }) {

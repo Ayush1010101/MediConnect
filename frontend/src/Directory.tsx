@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, ChevronDown, Clock3, Hospital, MapPin, Search, SlidersHorizontal, Star, Stethoscope, Video } from 'lucide-react'
-import { api, dateOnly, doctorDisplayName, rupees } from './api'
-import type { Doctor } from './api'
+import { api, dateOnly, dateTime, doctorDisplayName, rupees } from './api'
+import type { Doctor, Slot, VisitMode } from './api'
 import { Avatar, EmptyState, LoadingPreview, Skeleton } from './ui'
 import { ErrorBox, Field } from './Account'
 
@@ -13,10 +13,13 @@ export function Rating({ rating, count }: { rating: number | null; count: number
     <span className="muted">({count} {count === 1 ? 'review' : 'reviews'})</span></span>
 }
 
-function DoctorCard({ doctor, directoryQuery = '' }: { doctor: Doctor; directoryQuery?: string }) {
+type DirectoryDoctor = Doctor & { matching_modes: VisitMode[]; next_available_slot: Pick<Slot, 'mode' | 'start_at'> | null }
+
+function DoctorCard({ doctor, directoryQuery = '' }: { doctor: DirectoryDoctor; directoryQuery?: string }) {
   const options = new URLSearchParams()
   const date = new URLSearchParams(directoryQuery).get('available_on')
-  const mode = doctor.matching_modes?.length === 1 ? doctor.matching_modes[0] : null
+  const mode = doctor.matching_modes.length === 1 ? doctor.matching_modes[0] : null
+  const nextSlot = doctor.next_available_slot
   if (mode) options.set('mode', mode)
   if (date) options.set('available_on', date)
   const fee = mode === 'online' ? doctor.online_fee_rupees : mode === 'clinic' ? doctor.clinic_fee_rupees
@@ -28,7 +31,10 @@ function DoctorCard({ doctor, directoryQuery = '' }: { doctor: Doctor; directory
       <div><h3>{name}</h3><p className="doctor-specialty">{doctor.specialty}</p></div>
     </div>
     <p className="doctor-meta"><span><MapPin size={15} aria-hidden="true" /> {doctor.city}</span>
-      <span><Stethoscope size={15} aria-hidden="true" /> {doctor.experience_years} years of experience</span></p>
+      <span><Stethoscope size={15} aria-hidden="true" /> {doctor.experience_years} years of experience</span>
+      <span><Clock3 size={15} aria-hidden="true" /> {nextSlot
+        ? <time dateTime={nextSlot.start_at}>Next {nextSlot.mode === 'clinic' ? 'clinic' : 'video'} visit · {dateTime(nextSlot.start_at)} IST</time>
+        : 'No available times'}</span></p>
     <div className="doctor-card-bottom">
       <Rating rating={doctor.rating} count={doctor.review_count} />
       <span className="doctor-price">{mode ? '' : 'From '}{rupees(fee * 100)}</span>
@@ -48,7 +54,7 @@ function DoctorCardsLoading({ directory = false }: { directory?: boolean }) {
           <Skeleton width="55px" height="55px" />
           <div className="skeleton-stack"><Skeleton width="72%" /><Skeleton width="48%" /></div>
         </div>
-        <div className="skeleton-stack"><Skeleton width="47%" /><Skeleton width="69%" /></div>
+        <div className="skeleton-stack"><Skeleton width="47%" /><Skeleton width="69%" /><Skeleton width="81%" /></div>
         <div className="doctor-card-bottom"><Skeleton width="35%" /><Skeleton width="20%" /></div>
         <div className="skeleton-card-action"><Skeleton width="36%" height="20px" /></div>
       </div>)}
@@ -67,13 +73,13 @@ function searchParams(form: HTMLFormElement) {
 
 export function Home() {
   const navigate = useNavigate()
-  const [doctors, setDoctors] = useState<Doctor[] | null>(null)
+  const [doctors, setDoctors] = useState<DirectoryDoctor[] | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     setError('')
-    api<Doctor[]>('/doctors', { signal: controller.signal }).then(rows => setDoctors(rows.slice(0, 3))).catch(err => {
+    api<DirectoryDoctor[]>('/doctors', { signal: controller.signal }).then(rows => setDoctors(rows.slice(0, 3))).catch(err => {
       if (!controller.signal.aborted) setError(err.message)
     })
     return () => controller.abort()
@@ -121,7 +127,7 @@ const filterNames = ['specialty', 'city', 'mode', 'max_fee', 'available_on'] as 
 
 export function Explore() {
   const [params, setParams] = useSearchParams()
-  const [result, setResult] = useState<{ query: string; doctors?: Doctor[]; error?: string } | null>(null)
+  const [result, setResult] = useState<{ query: string; doctors?: DirectoryDoctor[]; error?: string } | null>(null)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [revision, setRevision] = useState(0)
   const resultsHead = useRef<HTMLHeadingElement>(null)
@@ -131,7 +137,7 @@ export function Explore() {
 
   useEffect(() => {
     const controller = new AbortController()
-    api<Doctor[]>(`/doctors?${query}`, { signal: controller.signal })
+    api<DirectoryDoctor[]>(`/doctors?${query}`, { signal: controller.signal })
       .then(doctors => { if (!controller.signal.aborted) setResult({ query, doctors }) })
       .catch(err => { if (!controller.signal.aborted) setResult({ query, error: err.message }) })
     return () => controller.abort()

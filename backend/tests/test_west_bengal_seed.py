@@ -34,8 +34,13 @@ def test_demo_doctors_login_slots_and_repeat_safety(monkeypatch):
                 assert response.status_code == 200
                 assert response.json()["role"] == "doctor"
                 assert response.json()["verification_required"] is True
-                assert client.get("/api/v1/doctor/profile").status_code == 403
+                assert client.get("/api/v1/doctor/profile").status_code == 401
                 db.update(User, {"_id": user.id}, {"email_verified_at": utcnow(), "phone_verified_at": utcnow()})
+                assert client.get("/api/v1/doctor/profile").status_code == 401
+                assert client.get("/api/v1/auth/verification").status_code == 401
+                response = client.post("/api/v1/auth/login", json={"email": row["email"], "password": "OriginalDemo@2026"})
+                assert response.status_code == 200
+                assert response.json()["verification_required"] is False
                 profile = client.get("/api/v1/doctor/profile").json()
                 assert profile["city"] == row["city"]
                 available = client.get(f"/api/v1/doctors/{user.id}/slots").json()

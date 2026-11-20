@@ -4,7 +4,7 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, usePa
 import { ArrowRight, BadgeCheck, CalendarDays, Check, CreditCard, HeartPulse, Hospital, MapPin, Menu, Search, Star, Stethoscope, Video, X } from 'lucide-react'
 import { api, ApiError, dateOnly, dateTime, doctorDisplayName, indiaDate, post, rupees } from './api'
 import type { Appointment, Checkout, Doctor, Slot, User, VisitMode } from './api'
-import { accountPath, AuthContext, ErrorBox, ForgotPassword, Login, Signup, useAuth, VerifyContacts } from './Account'
+import { accountPath, AuthContext, ErrorBox, fetchAccount, ForgotPassword, Login, Signup, useAuth, VerifyContacts } from './Account'
 import { CancellationPolicy, loadScript, openCheckout } from './Appointments'
 import { AdminDashboard } from './AdminDashboard'
 import { GuestManage, UrgentBooking } from './UrgentBooking'
@@ -15,12 +15,16 @@ import { DoctorDashboard, PatientDashboard } from './Dashboards'
 import { ActionButton, Avatar, EmptyState, Loading, LoadingPreview, Skeleton } from './ui'
 
 function App() {
-  const [user, setUser] = useState<User | null>(null)
+  const [account, setAccount] = useState<User | null>(null)
+  const user = account?.verification_required ? null : account
+  const pendingVerification = account?.verification_required ? account : null
   const [ready, setReady] = useState(false)
   const { pathname } = useLocation()
   useEffect(() => {
     const controller = new AbortController()
-    api<User>('/auth/me', { signal: controller.signal }).then(setUser).catch(() => {}).finally(() => {
+    fetchAccount(controller.signal).then(account => {
+      if (!controller.signal.aborted) setAccount(account)
+    }).catch(() => {}).finally(() => {
       if (!controller.signal.aborted) setReady(true)
     })
     return () => controller.abort()
@@ -34,7 +38,7 @@ function App() {
     <span className="brand" aria-hidden="true"><span className="brand-icon"><HeartPulse size={23} /></span><span>Medi<span>Connect</span></span></span>
     <Loading>Loading MediConnect…</Loading>
   </main>
-  return <AuthContext.Provider value={{ user, setUser }}>
+  return <AuthContext.Provider value={{ user, pendingVerification, setAccount }}>
     <a className="skip-link" href="#main-content">Skip to content</a>
     <Header />
     <main id="main-content" tabIndex={-1}><Routes>
@@ -45,8 +49,8 @@ function App() {
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/urgent" element={<UrgentBooking />} />
-      <Route path="/urgent/manage" element={<GuestManage />} />
-      <Route path="/urgent/meeting/:id" element={<Meeting guest />} />
+      <Route path="/urgent/manage" element={<RequireAccount patient><GuestManage /></RequireAccount>} />
+      <Route path="/urgent/meeting/:id" element={<RequireAccount patient><Meeting guest /></RequireAccount>} />
       <Route path="/verify-contacts" element={<VerifyContacts />} />
       <Route path="/dashboard" element={<RequireAccount>{user?.role === 'doctor' ? <DoctorDashboard key={user.id} /> : <PatientDashboard key={user?.id} />}</RequireAccount>} />
       <Route path="/admin/:section?" element={<RequireAdmin><AdminDashboard /></RequireAdmin>} />
@@ -57,25 +61,25 @@ function App() {
   </AuthContext.Provider>
 }
 
-function RequireAccount({ children }: { children: ReactNode }) {
-  const { user } = useAuth()
+function RequireAccount({ children, patient = false }: { children: ReactNode; patient?: boolean }) {
+  const { user, pendingVerification } = useAuth()
   const location = useLocation()
   const next = location.pathname + location.search
-  if (!user) return <Navigate to={accountPath('login', next)} replace />
-  if (user.verification_required) return <Navigate to={accountPath('verify-contacts', next)} replace />
+  if (!user) return <Navigate to={accountPath(pendingVerification ? 'verify-contacts' : 'login', next)} state={location.state} replace />
+  if (patient && user.role === 'doctor') return <Navigate to="/dashboard" replace />
   return children
 }
 
 function RequireAdmin({ children }: { children: ReactNode }) {
-  const { user } = useAuth()
+  const { user, pendingVerification } = useAuth()
   const { pathname, search } = useLocation()
-  if (!user) return <Navigate to={accountPath('login', pathname + search)} replace />
+  if (!user) return <Navigate to={accountPath(pendingVerification ? 'verify-contacts' : 'login', pathname + search)} replace />
   if (user.role !== 'admin') return <Navigate to="/dashboard" replace />
   return children
 }
 
 function Header() {
-  const { user } = useAuth()
+  const { user, pendingVerification } = useAuth()
   const [open, setOpen] = useState(false)
   const [error, setError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
@@ -102,16 +106,20 @@ function Header() {
     <Link className="brand" to="/"><span className="brand-icon"><HeartPulse size={23} strokeWidth={2.2} /></span><span>Medi<span>Connect</span></span></Link>
     <nav id="primary-navigation" aria-label="Main navigation" className={open ? 'nav-links open' : 'nav-links'}>
       <NavLink to="/doctors" onClick={() => setOpen(false)}>Find doctors</NavLink>
-      {user && <NavLink to={user.verification_required ? '/verify-contacts' : user.role === 'admin' ? '/admin' : '/dashboard'} onClick={() => setOpen(false)}>{user.verification_required ? 'Verify account' : user.role === 'admin' ? 'Admin panel' : user.role === 'doctor' ? 'My practice' : 'My appointments'}</NavLink>}
+      {user && <NavLink to={user.role === 'admin' ? '/admin' : '/dashboard'} onClick={() => setOpen(false)}>{user.role === 'admin' ? 'Admin panel' : user.role === 'doctor' ? 'My practice' : 'My appointments'}</NavLink>}
       {user?.role === 'admin' && <NavLink to="/dashboard" onClick={() => setOpen(false)}>My appointments</NavLink>}
-      {user && <ActionButton className="text-button mobile-sign-out" pending={loggingOut} pendingLabel="Signing out…" onClick={logout}>Sign out</ActionButton>}
-      <NavLink to="/urgent" onClick={() => setOpen(false)}>Guest booking</NavLink>
-      {!user && <Link to="/signup?role=doctor" onClick={() => setOpen(false)}>For doctors</Link>}
-      {!user && <Link className="mobile-join" to="/signup" onClick={() => setOpen(false)}>Create an account</Link>}
+      <NavLink to="/urgent" onClick={() => setOpen(false)}>Urgent appointments</NavLink>
+      {pendingVerification && <Link className="mobile-join" to="/verify-contacts" onClick={() => setOpen(false)}>Continue verification</Link>}
+      {(user || pendingVerification) && <ActionButton className="text-button mobile-sign-out" pending={loggingOut} pendingLabel={user ? 'Signing out…' : 'Exiting…'} onClick={logout}>{user ? 'Sign out' : 'Exit verification'}</ActionButton>}
+      {!user && !pendingVerification && <Link to="/signup?role=doctor" onClick={() => setOpen(false)}>For doctors</Link>}
+      {!user && !pendingVerification && <Link className="mobile-join" to="/signup" onClick={() => setOpen(false)}>Create an account</Link>}
     </nav>
     <div className="nav-actions">{user ? <>
-      {!user.verification_required && <Notifications key={user.id} onOpen={() => setOpen(false)} />}
+      <Notifications key={user.id} onOpen={() => setOpen(false)} />
       <ActionButton className="text-button nav-sign-out" pending={loggingOut} pendingLabel="Signing out…" onClick={logout}>Sign out</ActionButton>
+    </> : pendingVerification ? <>
+      <ActionButton className="text-button nav-sign-out" pending={loggingOut} pendingLabel="Exiting…" onClick={logout}>Exit verification</ActionButton>
+      <Link className="button button-small" to="/verify-contacts">Continue verification</Link>
     </> : <><Link className="text-button" to="/login" onClick={() => setOpen(false)}>Sign in</Link><Link className="button button-small" to="/signup">Create an account</Link></>}</div>
     <button ref={menuButton} className="mobile-menu" aria-label={open ? 'Close menu' : 'Open menu'} aria-expanded={open}
       aria-controls="primary-navigation" onClick={event => {
@@ -122,10 +130,10 @@ function Header() {
 }
 
 function Footer() {
-  const { user } = useAuth()
+  const { user, pendingVerification } = useAuth()
   return <footer className="site-footer"><div className="shell footer-grid">
     <div><Link className="brand" to="/"><span className="brand-icon"><HeartPulse size={22} /></span><span>Medi<span>Connect</span></span></Link></div>
-    <div><Link to="/doctors">Find doctors</Link><Link to="/urgent/manage">Manage a guest booking</Link>{!user && <Link to="/signup?role=doctor">Register as a doctor</Link>}</div>
+    <div><Link to="/doctors">Find doctors</Link>{user?.role !== 'doctor' && <Link to="/urgent/manage">Manage a guest booking</Link>}{!user && !pendingVerification && <Link to="/signup?role=doctor">Register as a doctor</Link>}</div>
   </div><div className="shell footer-bottom">© {new Date().getFullYear()} MediConnect</div></footer>
 }
 
@@ -142,7 +150,7 @@ function formatVisitDate(day: string) {
 function DoctorDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, pendingVerification } = useAuth()
   const { state } = useLocation() as { state: { directoryQuery?: string } | null }
   const [params, setParams] = useSearchParams()
   const [doctor, setDoctor] = useState<DoctorDetailData | null>(null)
@@ -155,14 +163,18 @@ function DoctorDetail() {
   const [error, setError] = useState('')
   const [prescription, setPrescription] = useState(emptyPrescription)
   const [reservation, setReservation] = useState<BookingReservation | null>(null)
-  const mode: VisitMode = params.get('mode') === 'online' ? 'online' : 'clinic'
+  const requestedMode = params.get('mode')
+  const slotId = params.get('slot')
   const date = params.get('available_on')
+  const slotsOnDate = date ? slots?.filter(slot => indiaDate(slot.start_at) === date) : slots
+  const mode = requestedMode === 'clinic' || requestedMode === 'online' ? requestedMode
+    : slotsOnDate?.find(slot => String(slot.id) === slotId)?.mode ?? slotsOnDate?.[0]?.mode ?? slots?.[0]?.mode ?? 'clinic'
   const modeSlots = slots?.filter(slot => slot.mode === mode) ?? []
-  const selected = modeSlots.find(slot => String(slot.id) === params.get('slot') && (!date || indiaDate(slot.start_at) === date))
+  const selected = modeSlots.find(slot => String(slot.id) === slotId && (!date || indiaDate(slot.start_at) === date))
   const dates = [...new Set(modeSlots.map(slot => indiaDate(slot.start_at)))].sort()
   const shownDate = date || (selected && indiaDate(selected.start_at)) || dates[0] || ''
   const visibleSlots = modeSlots.filter(slot => indiaDate(slot.start_at) === shownDate)
-  const selectedMissing = !!params.get('slot') && slots !== null && !selected
+  const selectedMissing = !!slotId && slots !== null && !selected
   const directory = { pathname: '/doctors', search: state?.directoryQuery ?? '' }
   const fee = rupees((mode === 'clinic' ? doctor?.clinic_fee_rupees ?? 0 : doctor?.online_fee_rupees ?? 0) * 100)
   const busy = bookingStatus !== ''
@@ -201,12 +213,17 @@ function DoctorDetail() {
     setParams(updated, { replace: true, state })
   }
 
+  const changeMode = (kind: VisitMode) => {
+    if (kind === mode) return
+    const hasTimesOnShownDate = slots?.some(slot => slot.mode === kind && indiaDate(slot.start_at) === shownDate)
+    choose(kind, undefined, hasTimesOnShownDate ? shownDate : null)
+  }
+
   const book = async (skipPrescription = false) => {
     if ((!selected && !reservation) || !doctor) return
     const next = `/doctors/${id}?${params}`
-    if (!user) { navigate(accountPath('login', next), { state }); return }
+    if (!user) { navigate(accountPath(pendingVerification ? 'verify-contacts' : 'login', next), { state }); return }
     if (user.role !== 'patient' && user.role !== 'admin') return
-    if (user.verification_required) { navigate(accountPath('verify-contacts', next), { state }); return }
     const consentVersion = doctor.prescription_consent
     const attach = !skipPrescription && prescription.photos.length > 0 && consentVersion
     if (attach && !prescription.consent) return
@@ -278,9 +295,9 @@ function DoctorDetail() {
       </div>
     </LoadingPreview>
   </div>
-  const nextLabel = !user ? 'Sign in to book' : user.verification_required ? 'Verify account to book' : 'Continue to test payment'
+  const nextLabel = user ? 'Continue to test payment' : pendingVerification ? 'Finish verification to book' : 'Sign in to book'
   const canBook = user?.role === 'patient' || user?.role === 'admin'
-  const showPrescription = (selected || reservation) && doctor.prescription_consent && canBook && !user?.verification_required
+  const showPrescription = (selected || reservation) && doctor.prescription_consent && canBook
   return <div className="page-shell shell">
     <nav className="breadcrumbs" aria-label="Breadcrumb"><Link to={directory}>Back to doctors</Link><span aria-hidden="true">/</span><span aria-current="page">{doctorDisplayName(doctor.full_name)}</span></nav>
     <div className="detail-grid content-enter">
@@ -296,8 +313,8 @@ function DoctorDetail() {
       <section className="booking-card" aria-labelledby="booking-title">
         <h2 id="booking-title">Book an appointment</h2>
         <div className="mode-tabs" role="group" aria-label="Visit type">
-          <button className={mode === 'clinic' ? 'active' : ''} aria-pressed={mode === 'clinic'} disabled={busy || !!reservation} onClick={() => choose('clinic')}><Hospital size={18} /> Clinic visit</button>
-          <button className={mode === 'online' ? 'active' : ''} aria-pressed={mode === 'online'} disabled={busy || !!reservation} onClick={() => choose('online')}><Video size={18} aria-hidden="true" /> Video visit</button>
+          <button className={mode === 'clinic' ? 'active' : ''} aria-pressed={mode === 'clinic'} disabled={busy || !!reservation} onClick={() => changeMode('clinic')}><Hospital size={18} /> Clinic visit</button>
+          <button className={mode === 'online' ? 'active' : ''} aria-pressed={mode === 'online'} disabled={busy || !!reservation} onClick={() => changeMode('online')}><Video size={18} aria-hidden="true" /> Video visit</button>
         </div>
         <div className="fee-row"><span>Consultation fee</span><strong>{fee}</strong></div>
         {slotError ? <><ErrorBox message={slotError} /><button type="button" className="outline-button small"

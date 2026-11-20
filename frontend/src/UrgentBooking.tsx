@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowRight, CalendarDays, Hospital, Phone, Video } from 'lucide-react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, api, dateTime, doctorDisplayName, post, rupees } from './api'
 import type { Appointment, Checkout, VisitMode } from './api'
 import { AppointmentCard, CancellationPolicy, openCheckout } from './Appointments'
 import { ActionButton, AppointmentLoading, EmptyState, Loading, LoadingPreview, Skeleton } from './ui'
-import { ErrorBox, Field } from './Account'
+import { accountPath, ErrorBox, Field, PhoneField, useAuth } from './Account'
 
 type GuestSession = { phone: string }
 type GuestChallenge = { challenge: string; expires_at: string; resend_at: string }
@@ -15,17 +15,18 @@ type AvailableVisit = {
   city: string; clinic_name: string; amount_paise: number
 }
 
-function useGuestSession() {
+function useGuestSession(enabled = true) {
   const [session, setSession] = useState<GuestSession | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     api<GuestSession>('/guest/session', { signal: controller.signal }).then(setSession).catch(err => {
       if (!controller.signal.aborted && (!(err instanceof ApiError) || err.status !== 401)) setError(err.message)
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [])
+  }, [enabled])
   return { session, setSession, loading, error }
 }
 
@@ -45,11 +46,12 @@ function GuestPhoneVerification({ onVerified }: { onVerified: (session: GuestSes
   const expired = !!challenge && Date.parse(challenge.expires_at) <= now
   const busy = pending !== null
 
-  const sendCode = async () => {
+  const sendCode = async (destination: string) => {
+    setPhone(destination)
     setPending('send')
     setError('')
     try {
-      setChallenge(await post<GuestChallenge>('/guest/otp/send', { phone }))
+      setChallenge(await post<GuestChallenge>('/guest/otp/send', { phone: destination }))
       setCode('')
       setNow(Date.now())
     } catch (err) {
@@ -81,12 +83,15 @@ function GuestPhoneVerification({ onVerified }: { onVerified: (session: GuestSes
         disabled={busy || expired || code.length !== 6}>Verify mobile number</ActionButton>
       <div className="guest-inline-actions">
         <ActionButton type="button" className="text-button" pending={pending === 'send'} pendingLabel="Sending code…"
-          disabled={busy || delay > 0} onClick={() => void sendCode()}>{delay ? `Resend in ${delay}s` : 'Resend code'}</ActionButton>
+          disabled={busy || delay > 0} onClick={() => void sendCode(phone)}>{delay ? `Resend in ${delay}s` : 'Resend code'}</ActionButton>
         <button type="button" className="text-button" disabled={busy} onClick={() => { setChallenge(null); setError('') }}>Change number</button>
       </div>
-    </form> : <form className="account-form" onSubmit={event => { event.preventDefault(); void sendCode() }}>
-      <Field label="Mobile number" name="phone" value={phone} onChange={event => setPhone(event.target.value)} type="tel"
-        autoComplete="tel" maxLength={32} placeholder="+91 98765 43210" required />
+    </form> : <form className="account-form" onSubmit={event => {
+      event.preventDefault()
+      const destination = String(new FormData(event.currentTarget).get('phone') ?? '')
+      void sendCode(destination)
+    }}>
+      <PhoneField label="Mobile number" name="phone" defaultValue={phone} />
       <ActionButton className="button full" pending={busy} pendingLabel="Sending SMS code…">Send SMS code</ActionButton>
     </form>}
   </div>
@@ -108,8 +113,11 @@ function VisitDetails({ visit }: { visit: AvailableVisit }) {
 }
 
 export function UrgentBooking() {
+  const { user, pendingVerification } = useAuth()
+  const canBook = user?.role === 'patient' || user?.role === 'admin'
+  const [params, setParams] = useSearchParams()
   const [visits, setVisits] = useState<AvailableVisit[] | null>(null)
-  const [selected, setSelected] = useState<AvailableVisit | null>(null)
+  const selected = visits?.find(visit => String(visit.id) === params.get('slot'))
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [bookingStatus, setBookingStatus] = useState('')
@@ -117,7 +125,7 @@ export function UrgentBooking() {
   const [refreshing, setRefreshing] = useState(true)
   const [availabilityError, setAvailabilityError] = useState('')
   const [revision, setRevision] = useState(0)
-  const { session, setSession, loading: restoring, error: sessionError } = useGuestSession()
+  const { session, setSession, loading: restoring, error: sessionError } = useGuestSession(canBook)
   const listHeading = useRef<HTMLHeadingElement>(null)
   const checkoutHeading = useRef<HTMLHeadingElement>(null)
   const contactHeading = useRef<HTMLHeadingElement>(null)
@@ -137,14 +145,14 @@ export function UrgentBooking() {
   }, [revision])
 
   function choose(visit: AvailableVisit | null) {
-    setSelected(visit)
+    setParams(visit ? { slot: String(visit.id) } : {}, { replace: true })
     setError('')
     requestAnimationFrame(() => (visit ? checkoutHeading : listHeading).current?.focus())
   }
 
   const book = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!selected || !session) return
+    if (!selected || !canBook || !session) return
     setBookingStatus('Reserving time…')
     setError('')
     let reserved = false
@@ -176,16 +184,21 @@ export function UrgentBooking() {
   }
 
   return <div className="page-shell shell urgent-page">
-    <div className="page-intro"><h1>Book an urgent appointment</h1><p>Find a visit in the next 24 hours. Use your mobile number to book as a guest.</p></div>
+    <div className="page-intro"><h1>Urgent appointments</h1><p>Find a visit in the next 24 hours. Book with a verified patient account.</p></div>
     <EmergencyNotice />
-    <div className="guest-inline-actions"><Link to="/urgent/manage">Manage a guest booking</Link></div>
+    {canBook && <div className="guest-inline-actions"><Link to="/urgent/manage">Manage a guest booking</Link></div>}
     {error && <ErrorBox message={error} />}
     {selected ? <section className="content-card urgent-checkout content-enter" aria-labelledby="guest-checkout-title">
       <div className="section-heading row"><h2 id="guest-checkout-title" ref={checkoutHeading} tabIndex={-1}>Your selected visit</h2>
         <button className="text-button" disabled={busy} onClick={() => choose(null)}>Change time</button></div>
       <div className="urgent-visit"><VisitDetails visit={selected} /></div>
-      {restoring ? <Loading inline>Checking your guest session…</Loading> : <div className="urgent-contact">
-        <h3 ref={contactHeading} tabIndex={-1}>{session ? 'Review and pay' : 'Verify your mobile number'}</h3>
+      {!canBook ? <div className="urgent-contact">
+        <p>Use a patient account with a verified email and mobile number to book.</p>
+        {!user && <Link className="button full" to={accountPath(pendingVerification ? 'verify-contacts' : 'login', `/urgent?${params}`)}>
+          {pendingVerification ? 'Finish verification to book' : 'Sign in to book'}
+        </Link>}
+      </div> : restoring ? <Loading inline>Checking your guest session…</Loading> : <div className="urgent-contact">
+        <h3 ref={contactHeading} tabIndex={-1}>{session ? 'Review and pay' : 'Verify the guest mobile number'}</h3>
         {sessionError && !session && <ErrorBox message={sessionError} />}
         <form className="account-form" id="urgent-checkout" onSubmit={book}>
           <Field label="Patient’s full name" name="full_name" maxLength={120} minLength={2} autoComplete="name" value={name} onChange={event => setName(event.target.value)} required />
@@ -202,6 +215,7 @@ export function UrgentBooking() {
         <CancellationPolicy />
       </div>}
     </section> : <section aria-labelledby="urgent-slots-title">
+      {visits && !availabilityError && !refreshing && params.has('slot') && <p role="status">That time is no longer available. Choose another.</p>}
       <div className="section-heading row"><h2 id="urgent-slots-title" ref={listHeading} tabIndex={-1}>Available times</h2>
         <ActionButton className="outline-button small" pending={refreshing && visits !== null} pendingLabel="Refreshing times…"
           disabled={refreshing} onClick={() => setRevision(value => value + 1)}>Refresh times</ActionButton></div>

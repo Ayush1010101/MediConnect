@@ -9,7 +9,7 @@ export type RegistryLookup = {
   record: (DoctorRegistration & { qualifications: string | null }) | null
 }
 export type VisitMode = 'clinic' | 'online'
-export type Doctor = { id: number; full_name: string; council: string; registration_number: string; registration_date?: string; qualifications: string; specialty: string; experience_years: number; clinic_name: string; clinic_address: string; city: string; bio: string; clinic_fee_rupees: number; online_fee_rupees: number; verification_status: string; verification_method: string; rating: number | null; review_count: number; review_note?: string; reviews?: Review[]; check?: { result: string; detail: string; source_url: string }; matching_modes?: VisitMode[] }
+export type Doctor = { id: number; full_name: string; council: string; registration_number: string; registration_date?: string; qualifications: string; specialty: string; experience_years: number; clinic_name: string; clinic_address: string; city: string; bio: string; clinic_fee_rupees: number; online_fee_rupees: number; verification_status: string; verification_method: string; rating: number | null; review_count: number; review_note?: string; reviews?: Review[]; check?: { result: string; detail: string; source_url: string } }
 export type Slot = { id: number; doctor_id: number; mode: VisitMode; start_at: string; end_at: string; status: string }
 export type PrescriptionStatus = 'draft' | 'queued' | 'processing' | 'ready' | 'unreadable' | 'unavailable'
 export type Prescription = {

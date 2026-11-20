@@ -23,7 +23,7 @@ export function adminPath(path: string, filters: Record<string, string | number 
 }
 
 export function useAdminData<T>(path: string, revision: number, live = false) {
-  const { setUser } = useAuth()
+  const { setAccount } = useAuth()
   const [result, setResult] = useState<{ path: string; data: T } | null>(null)
   const [error, setError] = useState<{ path: string; message: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -44,7 +44,7 @@ export function useAdminData<T>(path: string, revision: number, live = false) {
         }
       } catch (err) {
         if (controller.signal.aborted) return
-        if (err instanceof ApiError && err.status === 401) setUser(null)
+        if (err instanceof ApiError && err.status === 401) setAccount(null)
         setError({ path, message: (err as Error).message })
       } finally {
         pending = false
@@ -62,7 +62,7 @@ export function useAdminData<T>(path: string, revision: number, live = false) {
       if (timer !== undefined) window.clearInterval(timer)
       if (live) document.removeEventListener('visibilitychange', refreshVisible)
     }
-  }, [live, path, retry, revision, setUser])
+  }, [live, path, retry, revision, setAccount])
 
   return { data: result?.path === path ? result.data : null, error: error?.path === path ? error.message : '',
     busy, reload: () => setRetry(previous => previous + 1) }
@@ -180,7 +180,7 @@ export function ListResults<T>({ result, listing, empty, children }: {
 export function Status({ value }: { value: string }) {
   const positive = ['active', 'available', 'booked', 'confirmed', 'completed', 'processed', 'published']
   const caution = ['pending', 'pending_payment', 'held', 'queued', 'processing', 'needs_review']
-  const negative = ['suspended', 'cancelled', 'rejected', 'payment_failed']
+  const negative = ['blocked', 'suspended', 'cancelled', 'rejected', 'payment_failed']
   const tone = positive.includes(value) ? 'good' : caution.includes(value) ? 'warning' : negative.includes(value) ? 'bad' : 'neutral'
   return <span className={'admin-status ' + tone}>{value.replaceAll('_', ' ')}</span>
 }

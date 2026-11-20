@@ -17,12 +17,12 @@ const options = (values: string[]) => values.map(value => ({
 const appointmentStatuses = options(['pending_payment', 'confirmed', 'completed', 'cancelled', 'expired', 'payment_failed'])
 const appointmentKinds = { label: 'Booking type', options: options(['scheduled', 'urgent']) }
 const slotStatuses = options(['available', 'held', 'booked'])
-const accountStatuses = options(['active', 'suspended'])
+const accountStatuses = [{ value: 'active', label: 'Active' }, { value: 'suspended', label: 'Blocked' }]
 const accountRoles = { label: 'Role', options: options(['patient', 'doctor', 'admin']) }
 const refundStatuses = options(['no_refund', 'queued', 'processing', 'processed', 'needs_review'])
 
 function useAdminAction(onDone: (message: string) => void) {
-  const { setUser } = useAuth()
+  const { setAccount } = useAuth()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function run(action: () => Promise<string>, onError?: (error: unknown) => void) {
@@ -32,7 +32,7 @@ function useAdminAction(onDone: (message: string) => void) {
     try {
       onDone(await action())
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setUser(null)
+      if (err instanceof ApiError && err.status === 401) setAccount(null)
       setError((err as Error).message)
       onError?.(err)
     } finally {
@@ -213,9 +213,11 @@ function RemoveSlotDialog({ slot, onClose, onDone }: { slot: AdminSlot; onClose:
 }
 
 export function AccountsPanel({ revision, onChanged }: PanelProps) {
+  const { user } = useAuth()
   const listing = useListing()
   const [selected, setSelected] = useState<AdminAccount | null>(null)
   const [promoting, setPromoting] = useState<AdminAccount | null>(null)
+  const [deleting, setDeleting] = useState<AdminAccount | null>(null)
   const result = useAdminData<Page<AdminAccount>>(adminPath('accounts', {
     q: listing.q, page: listing.page, status: listing.status, role: listing.secondary,
   }), revision)
@@ -226,12 +228,13 @@ export function AccountsPanel({ revision, onChanged }: PanelProps) {
         {items.map(account => <tr key={account.id}>
           <th scope="row">{account.full_name}<small>{account.email}</small></th>
           <td className="admin-capitalize">{account.role}{account.doctor_status && <small>{account.doctor_status} profile</small>}</td>
-          <td><Status value={account.suspended_at ? 'suspended' : 'active'} /></td>
+          <td><Status value={account.suspended_at ? 'blocked' : 'active'} /></td>
           <td>{dateTime(account.created_at)}</td>
-          <td>{account.role !== 'admin' && <div className="admin-account-actions">
-            {!account.suspended_at && <button className="outline-button small" onClick={() => setPromoting(account)}>Make admin</button>}
+          <td>{account.id !== user?.id && <div className="admin-account-actions">
+            {account.role !== 'admin' && !account.suspended_at && <button className="outline-button small" onClick={() => setPromoting(account)}>Make admin</button>}
             <button className={'outline-button small' + (account.suspended_at ? '' : ' danger-outline')}
-              onClick={() => setSelected(account)}>{account.suspended_at ? 'Reactivate' : 'Suspend'}</button>
+              onClick={() => setSelected(account)}>{account.suspended_at ? 'Unblock' : 'Block'}</button>
+            <button className="outline-button small danger-outline" onClick={() => setDeleting(account)}>Delete</button>
           </div>}</td>
         </tr>)}
       </AdminTable>}</ListResults>
@@ -239,6 +242,8 @@ export function AccountsPanel({ revision, onChanged }: PanelProps) {
       onDone={message => { setSelected(null); onChanged(message) }} />}
     {promoting && <MakeAdminDialog account={promoting} onClose={() => setPromoting(null)}
       onDone={message => { setPromoting(null); onChanged(message) }} />}
+    {deleting && <DeleteAccountDialog account={deleting} onClose={() => setDeleting(null)}
+      onDone={message => { setDeleting(null); onChanged(message) }} />}
   </section>
 }
 
@@ -261,7 +266,7 @@ function MakeAdminDialog({ account, onClose, onDone }: { account: AdminAccount; 
 
 function AccountDialog({ account, onClose, onDone }: { account: AdminAccount; onClose: () => void; onDone: (message: string) => void }) {
   const suspend = !account.suspended_at
-  const verb = suspend ? 'Suspend' : 'Reactivate'
+  const verb = suspend ? 'Block' : 'Unblock'
   const action = useAdminAction(onDone)
   return <AdminDialog title={verb + ' ' + account.full_name} busy={action.busy} onClose={onClose}>
     <p>{suspend ? 'This revokes sign-in, cancels upcoming bookings and active holds, and queues full refunds for captured payments.'
@@ -274,11 +279,33 @@ function AccountDialog({ account, onClose, onDone }: { account: AdminAccount; on
           const result = await api<{ cancelled_appointments: number }>(adminPath('accounts/' + account.id + '/status'), {
             method: 'PUT', body: JSON.stringify({ suspended: suspend, reason }),
           })
-          if (!suspend) return account.full_name + ' was reactivated.'
+          if (!suspend) return account.full_name + ' was unblocked.'
           const count = result.cancelled_appointments
-          return account.full_name + ' was suspended. ' + count + (count === 1 ? ' appointment or hold cancelled.' : ' appointments or holds cancelled.')
+          return account.full_name + ' was blocked. ' + count + (count === 1 ? ' appointment or hold cancelled.' : ' appointments or holds cancelled.')
         })
       }}><Reason /></DialogForm>
+  </AdminDialog>
+}
+
+function DeleteAccountDialog({ account, onClose, onDone }: { account: AdminAccount; onClose: () => void; onDone: (message: string) => void }) {
+  const action = useAdminAction(onDone)
+  const [email, setEmail] = useState('')
+  const confirmed = email.trim().toLowerCase() === account.email.toLowerCase()
+  return <AdminDialog title={'Delete ' + account.full_name} busy={action.busy} onClose={onClose}>
+    <p>This permanently removes the account and its linked records from MediConnect, including shared appointment history, prescriptions, reviews and local payment records.</p>
+    <p>Upcoming paid appointments and unsettled payments or refunds must be resolved first.</p>
+    <DialogForm busy={action.busy} error={action.error} label="Delete permanently" onClose={onClose} destructive disabled={!confirmed}
+      onSubmit={event => {
+        event.preventDefault()
+        if (!confirmed) return
+        void action.run(async () => {
+          await api(adminPath('accounts/' + account.id), { method: 'DELETE', body: JSON.stringify({ email }) })
+          return account.full_name + ' was permanently deleted.'
+        })
+      }}>
+      <label>Type {account.email} to confirm<input name="email" value={email} onChange={event => setEmail(event.target.value)}
+        maxLength={320} autoComplete="off" autoCapitalize="none" spellCheck={false} required /></label>
+    </DialogForm>
   </AdminDialog>
 }
 

@@ -17,6 +17,7 @@ from app.contact_verification import deliver_code, deliver_email
 from app.db import MongoStore, ensure_indexes, get_store, utcnow
 from app.main import app
 from app.models import GuestChallenge, User
+from app.security import hash_password
 
 
 @pytest.fixture
@@ -139,6 +140,10 @@ def test_account_verifies_sms_code_sent_through_twilio(monkeypatch, sms_api):
 
 def test_guest_retries_a_twilio_failure_and_uses_the_code_once(monkeypatch, sms_api):
     client, store = sms_api
+    verified_at = utcnow()
+    store.insert(User(email="patient@example.com", full_name="Demo Patient", phone="+919876543210", role="patient",
+                      password_hash=hash_password("testpass123"), email_verified_at=verified_at, phone_verified_at=verified_at))
+    assert client.post("/api/v1/auth/login", json={"email": "patient@example.com", "password": "testpass123"}).status_code == 200
     codes = iter([123456, 752839])
     monkeypatch.setattr(otp.secrets, "randbelow", lambda maximum: next(codes))
     sent = []

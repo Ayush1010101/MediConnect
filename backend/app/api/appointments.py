@@ -13,7 +13,7 @@ from ..models import AdminAction, Appointment, DoctorProfile, PaymentAttempt, Re
 from ..notifications import add_notice
 from ..refunds import queue_refund, refund_dict
 from ..schemas import BookingInput, CancelInput, ReviewInput, VerifyPaymentInput
-from ..security import current_user, has_patient_access, require_role
+from ..security import current_user, has_patient_access, lock_account, require_role
 from .common import visible_doctor_user
 
 router = APIRouter(tags=["appointments and payments"])
@@ -84,17 +84,18 @@ def book_slot(db: MongoStore, slot_id: int, *, patient_id: int | None = None,
                               mode=slot.mode, amount_paise=amount,
                               hold_expires_at=min(start, now + timedelta(minutes=HOLD_MINUTES)),
                               room_name="MediConnect-" + secrets.token_urlsafe(24) if slot.mode == "online" else None)
-    def reserve(tx):
-        # Account writes serialize reservations with a concurrent suspension.
+    def lock_participants(tx):
         participants = [(slot.doctor_id, "doctor"), (patient_id, "patient")] if patient_id else [(slot.doctor_id, "doctor")]
         for account_id, role in sorted(participants):
             eligible = {"role": "doctor"} if role == "doctor" else {
                 "$or": [{"role": {"$in": ["patient", "admin"]}}, {"admin_access": True}]}
-            account = tx.update(User, {"_id": account_id, **eligible, "suspended_at": None},
-                                {}, increments={"booking_version": 1})
+            account = lock_account(tx, {"_id": account_id, **eligible, "suspended_at": None})
             if not account or (role == "patient" and patient_generation is not None
                                and account.session_generation != patient_generation):
                 raise HTTPException(409, "An account for this booking is no longer active")
+
+    def reserve(tx):
+        lock_participants(tx)
         claimed = tx.update(Slot, {"_id": slot.id, "status": "available", "start_at": {"$gt": utcnow()}},
                             {"status": "held", "held_until": appointment.hold_expires_at, "appointment_id": appointment.id})
         if not claimed:
@@ -111,9 +112,10 @@ def book_slot(db: MongoStore, slot_id: int, *, patient_id: int | None = None,
         order = payments.create_order(amount, f"mc-{appointment.id}-{secrets.token_hex(8)}")
 
         def save_order(tx):
+            lock_participants(tx)
             held = tx.get(Slot, slot.id)
             current = tx.get(Appointment, appointment.id)
-            if (current.status != "pending_payment" or not held or held.status != "held"
+            if (not current or current.status != "pending_payment" or not held or held.status != "held"
                     or held.appointment_id != appointment.id or as_utc(held.held_until) <= utcnow()):
                 raise HTTPException(409, "Slot hold expired while creating payment order")
             tx.insert(PaymentAttempt(appointment_id=appointment.id, razorpay_order_id=order["id"],
@@ -228,6 +230,9 @@ def reconcile_capture(db: MongoStore, order_id: str, payment_id: str, amount_pai
             return current, attempt.status != "captured"
         if tx.get(Refund, payment_id):
             return current, True
+        for account_id in sorted({current.doctor_id, current.patient_id} - {None}):
+            if not lock_account(tx, {"_id": account_id}):
+                return None, False
         now = utcnow()
         slot = tx.get(Slot, current.slot_id)
         payable = (current.status == "pending_payment" and slot and as_utc(slot.start_at) > now
@@ -471,12 +476,18 @@ def meeting(appointment_id: int, user: User = Depends(current_user), db: MongoSt
 
 @router.post("/appointments/{appointment_id}/review", status_code=201)
 def review(appointment_id: int, data: ReviewInput, user: User = Depends(require_role("patient")), db: MongoStore = Depends(get_store)):
-    item = db.get(Appointment, appointment_id)
-    if not item or item.patient_id != user.id or item.status != "completed":
-        raise HTTPException(403, "Only completed appointments can be reviewed")
-    try:
-        db.insert(Review(appointment_id=item.id, doctor_id=item.doctor_id, patient_id=user.id,
+    def add_review(tx):
+        item = tx.get(Appointment, appointment_id)
+        if not item or item.patient_id != user.id or item.status != "completed":
+            raise HTTPException(403, "Only completed appointments can be reviewed")
+        for account_id in sorted({item.doctor_id, user.id}):
+            if not lock_account(tx, {"_id": account_id}):
+                raise HTTPException(404, "Appointment not found")
+        tx.insert(Review(appointment_id=item.id, doctor_id=item.doctor_id, patient_id=user.id,
                          rating=data.rating, comment=data.comment.strip()))
+
+    try:
+        db.run_transaction(add_review)
     except DuplicateKeyError:
         raise HTTPException(409, "Already reviewed") from None
     return {"ok": True}

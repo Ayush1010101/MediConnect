@@ -128,7 +128,7 @@ def detail(appointment_id: int, user: User = Depends(current_user), db: MongoSto
     ])), None)
     if not row:
         raise HTTPException(404, "Previous prescription not found.")
-    prescriptions.audit(db, row, "viewed", actor_id=user.id)
+    prescriptions.audit_access(db, row, "viewed", actor_id=user.id)
     return {field: row[field] for field in ("status", "version", "entries", "photo_count")}
 
 
@@ -142,7 +142,7 @@ def photo(appointment_id: int, version: str, page: int, user: User = Depends(cur
                                                 {"audit_days": 1, "photos": {"$slice": [page - 1, 1]}})
     if not row or not row["photos"]:
         raise HTTPException(404, "Prescription photo not found.")
-    prescriptions.audit(db, row, "viewed_photo", actor_id=user.id, page=page)
+    prescriptions.audit_access(db, row, "viewed_photo", actor_id=user.id, page=page)
     return Response(row["photos"][0], media_type="image/jpeg", headers={
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
         "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer",

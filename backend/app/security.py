@@ -12,6 +12,10 @@ from .db import MongoStore, as_utc, get_store, utcnow
 from .models import AuthRateLimit, LoginSession, User
 
 COOKIE_NAME = "mediconnect_session"
+VERIFICATION_COOKIE = "mediconnect_verification"
+VERIFICATION_PATH = "/api/v1/auth"
+SESSION_LIFETIME = timedelta(days=7)
+VERIFICATION_LIFETIME = timedelta(hours=1)
 
 
 def hash_password(password: str) -> str:
@@ -35,38 +39,66 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def issue_session(response: Response, db: MongoStore, user: User) -> None:
+def lock_account(db: MongoStore, query: dict) -> User | None:
+    # Use the same write as booking reservations to serialize changes with account removal.
+    return db.update(User, query, {}, increments={"booking_version": 1})
+
+
+def session_key(token: str, *, verification_only: bool) -> str:
+    return token_hash(f"contact-verification:{token}" if verification_only else token)
+
+
+def issue_session(response: Response, db: MongoStore, user: User, *, verification_only: bool = False) -> None:
     token = secrets.token_urlsafe(32)
-    db.insert(LoginSession(token_hash=token_hash(token), user_id=user.id, expires_at=utcnow() + timedelta(days=7),
-                           generation=user.session_generation))
-    response.set_cookie(COOKIE_NAME, token, httponly=True, secure=os.getenv("APP_ENV") == "production", samesite="lax", max_age=7 * 86400, path="/")
+    lifetime = VERIFICATION_LIFETIME if verification_only else SESSION_LIFETIME
+
+    def create(tx):
+        account = lock_account(tx, {"_id": user.id, "suspended_at": None})
+        if (not account or account.session_generation != user.session_generation
+                or contact_verification_required(account) != verification_only):
+            raise HTTPException(401, "Please sign in again")
+        tx.insert(LoginSession(token_hash=session_key(token, verification_only=verification_only),
+                               user_id=user.id, expires_at=utcnow() + lifetime,
+                               generation=user.session_generation))
+
+    db.run_transaction(create)
+    response.set_cookie(VERIFICATION_COOKIE if verification_only else COOKIE_NAME, token,
+                        httponly=True, secure=os.getenv("APP_ENV") == "production", samesite="lax",
+                        max_age=int(lifetime.total_seconds()), path=VERIFICATION_PATH if verification_only else "/")
 
 
-def session_token(request: Request) -> str:
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in")
-    return token
+def clear_session(request: Request, response: Response, db: MongoStore, *, verification_only: bool) -> None:
+    cookie = VERIFICATION_COOKIE if verification_only else COOKIE_NAME
+    token = request.cookies.get(cookie)
+    if token:
+        db.delete_one(LoginSession, {"_id": session_key(token, verification_only=verification_only)})
+        response.delete_cookie(cookie, path=VERIFICATION_PATH if verification_only else "/")
 
 
-def session_user(token: str = Depends(session_token), db: MongoStore = Depends(get_store)) -> User:
-    login = db.get(LoginSession, token_hash(token))
+def load_session_user(request: Request, db: MongoStore, *, verification_only: bool) -> User:
+    message = "Sign in to resume verification" if verification_only else "Please sign in"
+    token = request.cookies.get(VERIFICATION_COOKIE if verification_only else COOKIE_NAME)
+    login = db.get(LoginSession, session_key(token, verification_only=verification_only)) if token else None
     if not login or as_utc(login.expires_at) <= utcnow():
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, message)
     user = db.get(User, login.user_id)
-    if not user or user.suspended_at or login.generation != user.session_generation:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in")
+    if (not user or user.suspended_at or login.generation != user.session_generation
+            or contact_verification_required(user) != verification_only):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, message)
+    if not verification_only and user.role in {"patient", "doctor"}:
+        # Older versions issued sign-in cookies before the last contact was verified.
+        issued_at = as_utc(login.expires_at) - SESSION_LIFETIME
+        if issued_at < max(as_utc(user.email_verified_at), as_utc(user.phone_verified_at)):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, message)
     return user
 
 
 def contact_verification_required(user: User) -> bool:
-    return user.role in {"patient", "doctor"} and not user.admin_access and not (user.email_verified_at and user.phone_verified_at)
+    return user.role in {"patient", "doctor"} and not (user.email_verified_at and user.phone_verified_at)
 
 
-def current_user(user: User = Depends(session_user)) -> User:
-    if contact_verification_required(user):
-        raise HTTPException(403, "Verify your email and mobile number to continue")
-    return user
+def current_user(request: Request, db: MongoStore = Depends(get_store)) -> User:
+    return load_session_user(request, db, verification_only=False)
 
 
 def limit_requests(db: MongoStore, scope: str, identity: str, *, limit: int, seconds: int) -> None:

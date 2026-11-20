@@ -100,7 +100,7 @@ async def same_origin_writes(request: Request, call_next):
             return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
     response = await call_next(request)
     if request.url.path.startswith(("/api/v1/auth/", "/api/v1/guest/", "/api/v1/appointments", "/api/v1/admin/",
-                                    "/api/v1/notifications")):
+                                    "/api/v1/doctors", "/api/v1/notifications")):
         response.headers["Cache-Control"] = "no-store"
     return response
 

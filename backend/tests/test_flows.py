@@ -20,9 +20,9 @@ from app.api import appointments, auth
 from app.api import prescriptions as prescription_routes
 from app.db import MongoStore, ensure_indexes, get_store, utcnow
 from app.main import app
-from app.models import Appointment, DoctorProfile, GuestChallenge, GuestPatient, Notification, PasswordResetChallenge, PaymentAttempt, Refund, Slot, User
+from app.models import Appointment, DoctorProfile, GuestChallenge, GuestPatient, LoginSession, Notification, PasswordResetChallenge, PaymentAttempt, Refund, Slot, User
 from app.registry import RegistryRecord, RegistryResult, interpret_result, lookup_registration
-from app.security import hash_password
+from app.security import COOKIE_NAME, SESSION_LIFETIME, VERIFICATION_COOKIE, hash_password, token_hash
 
 
 @pytest.fixture
@@ -57,8 +57,8 @@ def verify_contacts(client: TestClient):
     assert verified.json()["verification_required"] is False
 
 
-def patient(client: TestClient, *, verified=True):
-    response = client.post("/api/v1/auth/patient-signup", json={"email": "patient@example.com", "password": "testpass123", "full_name": "Demo Patient", "phone": "9999999999"})
+def patient(client: TestClient, *, verified=True, email="patient@example.com"):
+    response = client.post("/api/v1/auth/patient-signup", json={"email": email, "password": "testpass123", "full_name": "Demo Patient", "phone": "9999999999"})
     assert response.status_code == 201, response.text
     if verified:
         verify_contacts(client)
@@ -180,35 +180,74 @@ def test_password_reset_resend_limits_attempts_and_invalidates_old_codes(setup, 
         assert client.post(f"{base}/confirm", json={**email, "password": "updatedpass123", "code": "300000"}).status_code == 400
 
 
-def test_otp_verifies_each_contact_and_restores_access_after_login(setup, monkeypatch):
+@pytest.mark.parametrize("first, second", [("email", "phone"), ("phone", "email")])
+def test_both_codes_are_required_for_sign_in_and_website_services(setup, monkeypatch, first, second):
     codes = iter((123, 654321))
     delivered = []
+    monkeypatch.setattr(auth, "lookup_registration", lambda *args: RegistryResult("matched"))
+    with TestClient(app) as provider:
+        doctor_id = doctor(provider)
+    slot = available_guest_slot(setup, doctor_id, starts_in=timedelta(hours=2))
     monkeypatch.setattr(otp.secrets, "randbelow", lambda maximum: next(codes))
     monkeypatch.setattr(otp, "deliver_code", lambda *args: delivered.append(args))
-    base = "/api/v1/auth"
-    with TestClient(app) as client:
+    api = "/api/v1"
+    base = f"{api}/auth"
+    guest_phone = {"phone": "9876543210"}
+    with TestClient(app) as client, TestClient(app) as other, TestClient(app) as anonymous:
+        assert anonymous.get(f"{api}/doctors/{doctor_id}/slots").json()[0]["id"] == slot.id
+        assert anonymous.get(f"{api}/guest/availability").json()[0]["id"] == slot.id
+        assert anonymous.post(f"{api}/guest/otp/send", json=guest_phone).status_code == 401
         patient(client, verified=False)
-        start = client.get(f"{base}/me")
+        assert COOKIE_NAME not in client.cookies
+        assert VERIFICATION_COOKIE in client.cookies
+        start = client.get(f"{base}/verification")
         assert start.headers["cache-control"] == "no-store"
         assert start.json()["verification_required"] is True
         assert start.json()["phone"] == "+919999999999"
-        assert client.get("/api/v1/appointments").status_code == 403
-        assert client.post(f"{base}/contacts/email/send").status_code == 200
-        assert client.post(f"{base}/contacts/email/send").status_code == 429
-        assert client.post(f"{base}/contacts/phone/send").status_code == 200
+        assert client.get(f"{base}/me").status_code == 401
+        assert client.get(f"{api}/appointments").status_code == 401
+        assert client.post(f"{base}/contacts/{first}/send").status_code == 200
+        assert client.post(f"{base}/contacts/{first}/send").status_code == 429
+        assert client.post(f"{base}/contacts/{second}/send").status_code == 200
         stored = setup.get(User, start.json()["id"])
-        assert stored.email_code["digest"] != "000123"
-        assert "digest" not in client.get(f"{base}/me").text
-        assert delivered == [("email", "patient@example.com", "000123"), ("phone", "+919999999999", "654321")]
-        assert client.post(f"{base}/contacts/phone/verify", json={"code": "000123"}).status_code == 400
-        assert client.post(f"{base}/contacts/email/verify", json={"code": "000123"}).json()["verification_required"] is True
-        assert client.get("/api/v1/appointments").status_code == 403
+        assert getattr(stored, f"{first}_code")["digest"] != "000123"
+        assert "digest" not in client.get(f"{base}/verification").text
+        assert delivered == [(first, getattr(stored, first), "000123"), (second, getattr(stored, second), "654321")]
+        assert client.post(f"{base}/contacts/{second}/verify", json={"code": "000123"}).status_code == 400
+        partial = client.post(f"{base}/contacts/{first}/verify", json={"code": "000123"}).json()
+        assert partial["verification_required"] is True
+        assert partial["contacts"][first]["verified"] is True
+        assert COOKIE_NAME not in client.cookies
+        assert client.get(f"{base}/me").status_code == 401
+        assert client.get(f"{api}/doctors").json()[0]["id"] == doctor_id
+        assert client.get(f"{api}/doctors/{doctor_id}/slots").json()[0]["id"] == slot.id
+        assert client.post(f"{api}/appointments", json={"slot_id": slot.id}).status_code == 401
+        assert client.get(f"{api}/notifications/inbox").status_code == 401
+        assert client.post(f"{api}/guest/otp/send", json=guest_phone).status_code == 401
+        assert client.post(f"{api}/guest/appointments", json={"slot_id": slot.id, "full_name": "Demo Patient"}).status_code == 401
+
+        # An unfinished registration may still have a sign-in cookie from an older deployment.
+        old_token = "old-unverified-session"
+        setup.insert(LoginSession(token_hash=token_hash(old_token), user_id=stored.id,
+                                  expires_at=utcnow() + SESSION_LIFETIME - timedelta(minutes=1)))
+        other.cookies.set(COOKIE_NAME, old_token)
+        assert other.get(f"{base}/me").status_code == 401
+
         assert client.post(f"{base}/logout").status_code == 200
-        assert client.post(f"{base}/contacts/phone/verify", json={"code": "654321"}).status_code == 401
-        login(client, "patient@example.com")
-        assert client.post(f"{base}/contacts/phone/verify", json={"code": "654321"}).json()["verification_required"] is False
-        assert setup.get(User, stored.id).phone_code is None
-        assert client.get("/api/v1/appointments").status_code == 200
+        assert client.post(f"{base}/contacts/{second}/verify", json={"code": "654321"}).status_code == 401
+        login(client, stored.email)
+        stale_verification = client.cookies.get(VERIFICATION_COOKIE)
+        assert COOKIE_NAME not in client.cookies
+        assert client.get(f"{base}/verification").json()["contacts"][first]["verified"] is True
+        assert client.post(f"{base}/contacts/{second}/verify", json={"code": "654321"}).json()["verification_required"] is False
+        assert getattr(setup.get(User, stored.id), f"{second}_code") is None
+        assert COOKIE_NAME in client.cookies
+        assert VERIFICATION_COOKIE not in client.cookies
+        assert client.get(f"{base}/me").status_code == 200
+        assert client.get(f"{api}/appointments").status_code == 200
+        assert other.get(f"{base}/me").status_code == 401
+        other.cookies.set(COOKIE_NAME, stale_verification)
+        assert other.get(f"{base}/me").status_code == 401
 
 
 def test_otp_exhaustion_expiry_contact_edits_and_provider_failure(setup, monkeypatch):
@@ -234,7 +273,7 @@ def test_otp_exhaustion_expiry_contact_edits_and_provider_failure(setup, monkeyp
         monkeypatch.setattr(otp, "deliver_code", delivery_unavailable)
         assert client.post(f"{base}/phone/send").status_code == 503
         assert setup.get(User, user.id).phone_code is None
-        assert client.get("/api/v1/appointments").status_code == 403
+        assert client.get("/api/v1/appointments").status_code == 401
 
 
 def test_unverified_doctor_is_hidden_until_both_codes_are_confirmed(setup, monkeypatch):
@@ -243,7 +282,7 @@ def test_unverified_doctor_is_hidden_until_both_codes_are_confirmed(setup, monke
         doctor_id = doctor(client, verified=False)
         assert client.get(f"/api/v1/doctors/{doctor_id}").status_code == 404
         assert client.get(f"/api/v1/doctors/{doctor_id}/slots").status_code == 404
-        assert client.get("/api/v1/doctor/profile").status_code == 403
+        assert client.get("/api/v1/doctor/profile").status_code == 401
         assert client.get("/api/v1/doctors").json() == []
         verify_contacts(client)
         assert client.get(f"/api/v1/doctors/{doctor_id}").status_code == 200
@@ -251,16 +290,40 @@ def test_unverified_doctor_is_hidden_until_both_codes_are_confirmed(setup, monke
 
 def test_search_fee_date_and_visit_type_match_the_same_india_time_slot(setup, monkeypatch):
     monkeypatch.setattr(auth, "lookup_registration", lambda *args: RegistryResult("matched", matched_name="Demo Doctor"))
-    with TestClient(app) as client:
-        doctor_id = doctor(client)
-        start = (utcnow() + timedelta(days=2)).replace(hour=19, minute=0, second=0, microsecond=0)
-        setup.insert(Slot(doctor_id=doctor_id, mode="online", start_at=start, end_at=start + timedelta(minutes=30)))
-        setup.insert(Slot(doctor_id=doctor_id, mode="clinic", start_at=start - timedelta(hours=2), end_at=start - timedelta(hours=1)))
-        india_day = (start + timedelta(days=1)).date().isoformat()
+    with TestClient(app) as doc, TestClient(app) as admin, TestClient(app) as client:
+        doctor_id = doctor(doc)
+        login(admin, "admin@example.com")
+        assert client.get("/api/v1/doctors").json()[0]["next_available_slot"] is None
+
+        online_start = (utcnow() + timedelta(days=2)).replace(hour=19, minute=0, second=0, microsecond=0)
+        online = admin.post(f"/api/v1/admin/doctors/{doctor_id}/slots", json={
+            "mode": "online", "start_at": online_start.isoformat(),
+            "end_at": (online_start + timedelta(minutes=30)).isoformat(),
+        })
+        assert online.status_code == 201, online.text
+        online_summary = {key: online.json()[key] for key in ("mode", "start_at")}
+        assert client.get("/api/v1/doctors").json()[0]["next_available_slot"] == online_summary
+
+        clinic = doc.post("/api/v1/doctor/slots", json={
+            "mode": "clinic", "start_at": (online_start - timedelta(hours=2)).isoformat(),
+            "end_at": (online_start - timedelta(hours=1)).isoformat(),
+        })
+        assert clinic.status_code == 201, clinic.text
+        clinic_summary = {key: clinic.json()[key] for key in ("mode", "start_at")}
+        directory = client.get("/api/v1/doctors")
+        assert directory.headers["cache-control"] == "no-store"
+        assert directory.json()[0]["next_available_slot"] == clinic_summary
+        slots = client.get(f"/api/v1/doctors/{doctor_id}/slots")
+        assert slots.headers["cache-control"] == "no-store"
+        assert [slot["id"] for slot in slots.json()] == [clinic.json()["id"], online.json()["id"]]
+
+        india_day = (online_start + timedelta(days=1)).date().isoformat()
         route = f"/api/v1/doctors?available_on={india_day}"
         assert client.get(f"{route}&max_fee=400").json() == []
         assert client.get(f"{route}&mode=clinic").json() == []
-        assert client.get(f"{route}&max_fee=500").json()[0]["matching_modes"] == ["online"]
+        result = client.get(f"{route}&max_fee=500").json()[0]
+        assert result["matching_modes"] == ["online"]
+        assert result["next_available_slot"] == online_summary
 
 
 def test_registry_fallback_and_admin_approval(setup):
@@ -432,9 +495,11 @@ def test_expired_hold_returns_to_search(setup):
         slot_id = doc.post("/api/v1/doctor/slots", json={"mode": "clinic", "start_at": start.isoformat(), "end_at": (start + timedelta(minutes=30)).isoformat()}).json()["id"]
         patient(pt)
         appointment_id = pt.post("/api/v1/appointments", json={"slot_id": slot_id}).json()["appointment"]["id"]
+        assert pt.get("/api/v1/doctors").json()[0]["next_available_slot"] is None
         expired = utcnow() - timedelta(seconds=1)
         setup.update(Slot, {"_id": slot_id}, {"held_until": expired})
         setup.update(Appointment, {"_id": appointment_id}, {"hold_expires_at": expired})
+        assert pt.get("/api/v1/doctors").json()[0]["next_available_slot"]["mode"] == "clinic"
         assert pt.get(f"/api/v1/doctors/{doctor_id}/slots").json()[0]["id"] == slot_id
         assert pt.get("/api/v1/appointments").json()[0]["status"] == "expired"
         assert pt.get(f"/api/v1/appointments/{appointment_id}/checkout").status_code == 409
@@ -566,8 +631,9 @@ def test_guest_checks_out_recovers_and_cancels_with_a_partial_refund(setup, monk
         assert [item["id"] for item in guest.get(f"{base}/availability").json()] == [slot.id]
         booking = {"slot_id": slot.id, "full_name": "Guest Patient"}
         assert guest.post(f"{base}/appointments", json=booking).status_code == 401
+        patient(guest)
         verify_guest(guest, "9876543210")
-        assert guest.get("/api/v1/auth/me").status_code == 401
+        assert guest.get("/api/v1/auth/me").status_code == 200
         assert guest.post(f"{base}/appointments", json={**booking, "slot_id": future.id}).status_code == 409
         stale_price = guest.post(f"{base}/appointments", json={**booking, "expected_amount_paise": 45000})
         assert stale_price.status_code == 409
@@ -578,6 +644,10 @@ def test_guest_checks_out_recovers_and_cancels_with_a_partial_refund(setup, monk
         path = f"{base}/appointments/{item['id']}"
         assert item["booking_kind"] == "urgent" and item["patient_id"] is None
         assert item["hold_expires_at"] == item["start_at"]
+        patient(other, email="other-patient@example.com")
+        other.cookies.set("mediconnect_guest", guest.cookies.get("mediconnect_guest"))
+        assert other.get(f"{base}/session").status_code == 401
+        other.cookies.delete("mediconnect_guest")
         verify_guest(other, "9876543211")
         assert other.post(f"{base}/appointments", json=booking).status_code == 409
         assert other.get(f"{path}/checkout").status_code == 404
@@ -585,6 +655,7 @@ def test_guest_checks_out_recovers_and_cancels_with_a_partial_refund(setup, monk
         assert guest.get(f"{path}/checkout").json() == response.json()["checkout"]
         assert guest.post(f"{base}/sign-out").status_code == 200
         assert guest.get(f"{base}/appointments").status_code == 401
+        login(recovery, "patient@example.com")
         verify_guest(recovery, "+91 98765 43210")
         assert recovery.get(f"{base}/appointments").json()[0]["id"] == item["id"]
 
@@ -612,8 +683,9 @@ def test_guest_checks_out_recovers_and_cancels_with_a_partial_refund(setup, monk
 
 def test_guest_otp_expires_and_throttles(setup, monkeypatch):
     sent_codes = []
-    monkeypatch.setattr(otp, "deliver_code", lambda *args: sent_codes.append(args))
     with TestClient(app) as guest:
+        patient(guest)
+        monkeypatch.setattr(otp, "deliver_code", lambda *args: sent_codes.append(args))
         data = {"phone": "9876543212"}
         url = "/api/v1/guest/otp"
         challenge = guest.post(f"{url}/send", json=data).json()["challenge"]
@@ -698,6 +770,7 @@ def test_reconciles_delayed_capture_without_browser_or_webhook(setup, monkeypatc
     monkeypatch.setattr(auth, "lookup_registration", lambda *args: RegistryResult("matched"))
     with TestClient(app) as doc, TestClient(app) as guest:
         slot = available_guest_slot(setup, doctor(doc), starts_in=timedelta(hours=3))
+        patient(guest)
         verify_guest(guest, "9876543210")
         base = "/api/v1/guest/appointments"
         booking = guest.post(base, json={"slot_id": slot.id, "full_name": "Fictional Patient"}).json()
@@ -1068,7 +1141,8 @@ def test_admin_can_grant_access_preserving_account_history(setup, role):
         original_role_rows = owner.get("/api/v1/admin/accounts", params={"role": role}).json()["items"]
         assert all(row["id"] != user.id for row in original_role_rows)
         assert owner.put(f"/api/v1/admin/accounts/{user.id}/status",
-                         json={"suspended": True, "reason": "Cannot suspend an administrator"}).status_code == 404
+                         json={"suspended": True, "reason": "Suspended by another administrator"}).status_code == 200
+        assert target.get("/api/v1/admin/accounts").status_code == 401
 
 
 def test_admin_grant_rejects_suspended_and_missing_accounts(setup):
@@ -1083,15 +1157,116 @@ def test_admin_grant_rejects_suspended_and_missing_accounts(setup):
         assert not setup.get(User, user.id).admin_access
 
 
+def test_admin_grant_keeps_incomplete_registration_pending(setup):
+    with TestClient(app) as admin, TestClient(app) as target:
+        login(admin, "admin@example.com")
+        patient(target, verified=False)
+        base = "/api/v1/auth"
+        assert target.post(f"{base}/contacts/email/send").status_code == 200
+        assert target.post(f"{base}/contacts/email/verify", json={"code": "123456"}).status_code == 200
+        user = setup.first(User, {"email": "patient@example.com"})
+        grant = admin.post(f"/api/v1/admin/accounts/{user.id}/make-admin", json={"reason": "Appointed administrator"})
+        assert grant.status_code == 200
+        login(target, user.email)
+        assert target.get(f"{base}/me").status_code == 401
+        assert target.get("/api/v1/admin/accounts").status_code == 401
+        assert target.post(f"{base}/contacts/phone/send").status_code == 200
+        assert target.post(f"{base}/contacts/phone/verify", json={"code": "123456"}).status_code == 200
+        assert target.get("/api/v1/admin/accounts").status_code == 200
+
+
+def test_admin_account_deletion_cascades_and_releases_shared_slot(setup):
+    with TestClient(app) as admin, TestClient(app) as doc, TestClient(app) as pt:
+        doctor_id = doctor(doc)
+        patient(pt)
+        patient_id = pt.get("/api/v1/auth/me").json()["id"]
+        login(admin, "admin@example.com")
+        database = setup.database
+        slot = available_guest_slot(setup, doctor_id, starts_in=timedelta(hours=2))
+        booking = setup.insert(Appointment(slot_id=slot.id, doctor_id=doctor_id, patient_id=patient_id,
+                                           mode=slot.mode, amount_paise=50000, hold_expires_at=utcnow(), status="completed"))
+        setup.update(Slot, {"_id": slot.id}, {"appointment_id": booking.id, "status": "booked"})
+        setup.insert(PaymentAttempt(appointment_id=booking.id, razorpay_order_id="order_closed", status="captured"))
+        setup.insert(Refund(payment_id="payment_closed", appointment_id=booking.id, amount_paise=50000, status="processed"))
+        for collection, document in (
+            ("passwordresetchallenges", {"user_id": patient_id}),
+            ("prescriptions", {"_id": booking.id, "photos": [b"test photo"]}),
+            ("prescriptionaudit", {"appointment_id": booking.id, "actor_id": doctor_id}),
+            ("reviews", {"appointment_id": booking.id, "doctor_id": doctor_id, "patient_id": patient_id}),
+            ("notifications", {"appointment_id": booking.id, "user_id": doctor_id}),
+            ("adminactions", {"action": "cancel_appointment", "target_id": booking.id}),
+        ):
+            database[collection].insert_one(document)
+
+        endpoint = f"/api/v1/admin/accounts/{patient_id}"
+        payload = {"email": "patient@example.com"}
+        assert pt.request("DELETE", endpoint, json=payload).status_code == 403
+        assert admin.request("DELETE", endpoint, json={"email": "wrong@example.com"}).status_code == 409
+        assert admin.request("DELETE", endpoint, json=payload).status_code == 204
+        assert pt.get("/api/v1/auth/me").status_code == 401
+        assert not setup.get(User, patient_id)
+        assert not database.loginsessions.find_one({"user_id": patient_id})
+        assert not database.passwordresetchallenges.find_one({"user_id": patient_id})
+        assert not database.prescriptions.find_one({"_id": booking.id})
+        assert not database.adminactions.find_one({"action": "cancel_appointment", "target_id": booking.id})
+        for collection in ("prescriptionaudit", "reviews", "notifications", "paymentattempts", "refunds"):
+            assert not database[collection].find_one({"appointment_id": booking.id})
+        assert not setup.get(Appointment, booking.id)
+        released = setup.get(Slot, slot.id)
+        assert (released.status, released.appointment_id) == ("available", None)
+        assert setup.get(DoctorProfile, doctor_id)
+
+        assert admin.request("DELETE", f"/api/v1/admin/accounts/{doctor_id}",
+                             json={"email": "doctor@example.com"}).status_code == 204
+        assert not setup.get(Slot, slot.id)
+        assert not setup.get(DoctorProfile, doctor_id)
+        assert doc.get("/api/v1/auth/me").status_code == 401
+
+
+def test_admin_cannot_delete_self_or_erase_an_outstanding_refund(setup):
+    with TestClient(app) as admin, TestClient(app) as pt, TestClient(app) as doc:
+        login(admin, "admin@example.com")
+        admin_id = admin.get("/api/v1/auth/me").json()["id"]
+        path = "/api/v1/admin/accounts"
+        assert admin.request("DELETE", f"{path}/{admin_id}", json={"email": "admin@example.com"}).status_code == 409
+
+        patient(pt)
+        patient_id = pt.get("/api/v1/auth/me").json()["id"]
+        doctor_id = doctor(doc)
+        slot = available_guest_slot(setup, doctor_id, starts_in=timedelta(hours=2))
+        booking = setup.insert(Appointment(slot_id=slot.id, doctor_id=doctor_id, patient_id=patient_id,
+                                           mode=slot.mode, amount_paise=50000, hold_expires_at=utcnow()))
+        payment = setup.insert(PaymentAttempt(appointment_id=booking.id, razorpay_order_id="open_order"))
+        endpoint = f"{path}/{patient_id}"
+        payload = {"email": "patient@example.com"}
+        response = admin.request("DELETE", endpoint, json=payload)
+        assert response.status_code == 409 and "pending payments" in response.json()["detail"]
+
+        setup.update(PaymentAttempt, {"_id": payment.id}, {"status": "captured"})
+        setup.update(Appointment, {"_id": booking.id}, {"status": "confirmed"})
+        response = admin.request("DELETE", endpoint, json=payload)
+        assert response.status_code == 409 and "upcoming paid appointments" in response.json()["detail"]
+
+        setup.update(Appointment, {"_id": booking.id}, {"status": "cancelled"})
+        setup.insert(Refund(payment_id="queued_payment", appointment_id=booking.id, amount_paise=50000))
+        response = admin.request("DELETE", endpoint, json=payload)
+        assert response.status_code == 409
+        assert "refund" in response.json()["detail"].lower()
+        assert setup.get(User, patient_id) and setup.get(Refund, "queued_payment")
+        assert pt.get("/api/v1/auth/me").status_code == 200
+
+
 @pytest.mark.parametrize("promoted", [False, True])
 def test_admin_personal_booking_prescription_payment_and_cancellation(setup, prescription_booking, monkeypatch, promoted):
     doc, pt, admin, unrelated_base, _ = prescription_booking
     provider = setup.first(User, {"email": "doctor@example.com"})
     if promoted:
         # Keep the unrelated patient separate from the administrator's personal bookings.
+        verified_at = utcnow()
         user = setup.insert(User(email="personal-admin@example.com", full_name="Personal Admin",
-                                 phone="0000000000", password_hash=hash_password("testpass123"),
-                                 role="patient", admin_access=True))
+                                 phone="+919876543210", password_hash=hash_password("testpass123"),
+                                 role="patient", admin_access=True, email_verified_at=verified_at,
+                                 phone_verified_at=verified_at))
         login(admin, user.email)
     else:
         user = setup.first(User, {"email": "admin@example.com"})

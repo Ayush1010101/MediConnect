@@ -5,13 +5,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pymongo.errors import OperationFailure
 
 from ..db import MongoStore, as_utc, get_store, utcnow
-from ..models import AdminAction, Appointment, DoctorProfile, Refund, Slot, User, VerificationCheck
+from ..models import AdminAction, Appointment, DoctorProfile, PaymentAttempt, Refund, Slot, User, VerificationCheck
 from ..notifications import add_notice
 from ..refunds import refund_dict
-from ..schemas import AdminAccountStatus, AdminCancellation, AdminDecision, AdminGrant, SlotInput
-from ..security import require_role
+from ..schemas import AdminAccountDeletion, AdminAccountStatus, AdminCancellation, AdminDecision, AdminGrant, SlotInput
+from ..security import lock_account, require_role
 from . import admin_reporting as reporting
-from .appointments import can_cancel, cancel_in_transaction, quote_cancellation
+from .appointments import PAYMENT_CHECK_WINDOW, can_cancel, cancel_in_transaction, quote_cancellation
 from .common import doctor_dict, slot_dict, visible_doctor_user
 from .doctors import add_doctor_slot, remove_doctor_slot
 
@@ -79,10 +79,14 @@ def accounts(db: Store, listing: ListQuery, role: Literal["patient", "doctor", "
 
 @router.put("/accounts/{account_id}/status")
 def change_account_status(account_id: int, data: AdminAccountStatus, admin: Admin, db: Store):
+    if account_id == admin.id:
+        raise HTTPException(409, "You cannot block your own account")
+
     def change(tx):
+        lock_admin(tx, admin)
         account = tx.get(User, account_id)
-        if not account or account.admin_access or account.role not in {"patient", "doctor"}:
-            raise HTTPException(404, "Patient or doctor account not found")
+        if not account:
+            raise HTTPException(404, "Account not found")
         if bool(account.suspended_at) == data.suspended:
             return {"suspended": data.suspended, "cancelled_appointments": 0}
         now = utcnow()
@@ -93,9 +97,8 @@ def change_account_status(account_id: int, data: AdminAccountStatus, admin: Admi
                               action="suspend" if data.suspended else "reactivate", created_at=now))
         count = 0
         if data.suspended:
-            field = "doctor_id" if account.role == "doctor" else "patient_id"
             active = {"$or": [{"status": "confirmed"}, {"status": "pending_payment", "hold_expires_at": {"$gt": now}}]}
-            for item in tx.find(Appointment, {field: account_id, **active}, sort=[("_id", 1)]):
+            for item in tx.find(Appointment, {"$and": [account_appointments(account_id), active]}, sort=[("_id", 1)]):
                 slot = tx.get(Slot, item.slot_id)
                 if slot and can_cancel(item, slot, now):
                     cancel_in_transaction(tx, item.id, "admin", None, admin_id=admin.id, reason=data.reason, now=now)
@@ -110,9 +113,83 @@ def change_account_status(account_id: int, data: AdminAccountStatus, admin: Admi
         raise HTTPException(409, "The account change could not finish. Refresh and try again.") from None
 
 
+def lock_admin(tx: MongoStore, admin: User) -> None:
+    current = lock_account(tx, {"_id": admin.id, "suspended_at": None,
+                                "$or": [{"role": "admin"}, {"admin_access": True}]})
+    if not current or current.session_generation != admin.session_generation:
+        raise HTTPException(401, "Please sign in again")
+
+
+def account_appointments(account_id: int) -> dict:
+    return {"$or": [{"doctor_id": account_id}, {"patient_id": account_id}]}
+
+
+@router.delete("/accounts/{account_id}", status_code=204)
+def delete_account(account_id: int, data: AdminAccountDeletion, admin: Admin, db: Store):
+    if account_id == admin.id:
+        raise HTTPException(409, "You cannot delete your own administrator account")
+
+    def delete(tx):
+        lock_admin(tx, admin)
+        account = lock_account(tx, {"_id": account_id})
+        if not account:
+            raise HTTPException(404, "Account not found")
+        if data.email.casefold() != account.email.casefold():
+            raise HTTPException(409, "Enter the current email address of the account to confirm deletion")
+
+        now = utcnow()
+        bookings = tx.find(Appointment, account_appointments(account_id))
+        appointment_ids = {"$in": [item.id for item in bookings]}
+        related = {"appointment_id": appointment_ids}
+        if any(item.status == "confirmed" and can_cancel(item, tx.get(Slot, item.slot_id), now)
+               for item in bookings):
+            raise HTTPException(409, "Cancel upcoming paid appointments and let their refunds process before deleting this account.")
+        if tx.first(Refund, {**related, "status": {"$ne": "processed"}}):
+            raise HTTPException(409, "Resolve outstanding refunds before deleting this account.")
+        if tx.first(PaymentAttempt, {**related, "$or": [
+            {"status": "authorized"},
+            {"status": {"$in": ["created", "failed"]}, "created_at": {"$gte": now - PAYMENT_CHECK_WINDOW}},
+        ]}):
+            raise HTTPException(409, "Wait for pending payments to settle before deleting this account.")
+
+        # Reopen another doctor's slot only if it still points to a deleted booking.
+        tx.database.slots.update_many({"doctor_id": {"$ne": account_id}, **related},
+                                      {"$set": {"status": "available", "held_until": None, "appointment_id": None}},
+                                      session=tx.session)
+        for collection, match in (
+            ("loginsessions", {"user_id": account_id}),
+            ("passwordresetchallenges", {"user_id": account_id}),
+            ("notifications", {"$or": [{"user_id": account_id}, related]}),
+            ("prescriptions", {"_id": appointment_ids}),
+            ("prescriptionaudit", {"$or": [{"actor_id": account_id}, related]}),
+            ("reviews", {"$or": [related, *account_appointments(account_id)["$or"]]}),
+            ("refunds", related),
+            ("paymentattempts", related),
+            ("adminactions", {"$or": [
+                {"admin_id": account_id},
+                {"action": {"$ne": "cancel_appointment"}, "target_id": account_id},
+                {"action": "cancel_appointment", "target_id": appointment_ids},
+            ]}),
+            ("appointments", {"_id": appointment_ids}),
+            ("slots", {"doctor_id": account_id}),
+            ("verificationchecks", {"doctor_id": account_id}),
+            ("doctorprofiles", {"_id": account_id}),
+        ):
+            tx.database[collection].delete_many(match, session=tx.session)
+        tx.delete(account)
+
+    try:
+        db.run_transaction(delete)
+    except OperationFailure as exc:
+        if exc.code not in {50, 112, 251, 290}:
+            raise
+        raise HTTPException(409, "The account could not be deleted. Refresh and try again.") from None
+
+
 @router.post("/accounts/{account_id}/make-admin")
 def make_admin(account_id: int, data: AdminGrant, admin: Admin, db: Store):
     def grant(tx):
+        lock_admin(tx, admin)
         account = tx.get(User, account_id)
         if not account:
             raise HTTPException(404, "Account not found")
@@ -213,8 +290,11 @@ def cancellation_quote(appointment_id: int, db: Store):
 
 @router.post("/appointments/{appointment_id}/cancel")
 def cancel(appointment_id: int, data: AdminCancellation, admin: Admin, db: Store):
-    item = db.run_transaction(lambda tx: cancel_in_transaction(
-        tx, appointment_id, "admin", data, admin_id=admin.id, reason=data.reason))
+    def cancel_as_admin(tx):
+        lock_admin(tx, admin)
+        return cancel_in_transaction(tx, appointment_id, "admin", data, admin_id=admin.id, reason=data.reason)
+
+    item = db.run_transaction(cancel_as_admin)
     return {"id": item.id, "status": item.status}
 
 

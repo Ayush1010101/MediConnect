@@ -13,7 +13,7 @@ from pymongo import ReturnDocument
 from .db import MongoStore, as_utc, utcnow
 from .models import Appointment, DoctorProfile, Slot, User
 from .prescription_ai import ExtractionError, extract_prescription, provider
-from .security import has_patient_access
+from .security import has_patient_access, lock_account
 
 CONSENT_VERSION = "v1"
 SHARED_STATES = {"confirmed", "completed"}
@@ -76,6 +76,19 @@ def audit(db: MongoStore, row: dict, action: str, *, actor_id: int | None = None
         "appointment_id": row["_id"], "actor_id": actor_id, "action": action, "page": page,
         "created_at": now, "expires_at": now + timedelta(days=row["audit_days"]),
     }, session=db.session)
+
+
+def audit_access(db: MongoStore, row: dict, action: str, *, actor_id: int, page: int | None = None) -> None:
+    def record(tx):
+        item = tx.get(Appointment, row["_id"])
+        if not item or not item.patient_id:
+            raise HTTPException(404, "Previous prescription not found.")
+        for account_id in sorted({item.patient_id, item.doctor_id}):
+            if not lock_account(tx, {"_id": account_id}):
+                raise HTTPException(404, "Previous prescription not found.")
+        audit(tx, row, action, actor_id=actor_id, page=page)
+
+    db.run_transaction(record)
 
 
 def visible_statuses(db: MongoStore, appointments: list[Appointment], role: str) -> dict[int, str]:

@@ -5,13 +5,13 @@ from pymongo.errors import DuplicateKeyError
 from .. import password_reset
 from ..contact_verification import check_code, contact_status, send_code
 from ..db import MongoStore, get_store
-from ..models import DoctorProfile, LoginSession, User, VerificationCheck
+from ..models import DoctorProfile, User, VerificationCheck
 from ..notifications import add_notice
 from ..registry import RegistryResult, lookup_registration, normalized
 from ..schemas import (ContactChannel, ContactCodeInput, ContactUpdate, DoctorRegistrationLookup, DoctorSignup,
                        LoginInput, PasswordResetInput, PasswordResetRequest, PatientSignup, normalize_mobile)
-from ..security import (COOKIE_NAME, contact_verification_required, hash_password, issue_session, limit_requests,
-                        request_source, session_user, token_hash, verify_password)
+from ..security import (clear_session, contact_verification_required, current_user, hash_password, issue_session,
+                        limit_requests, load_session_user, request_source, verify_password)
 
 router = APIRouter(prefix="/auth", tags=["accounts"])
 DUMMY_PASSWORD_HASH = hash_password("unused password for unknown accounts")
@@ -36,7 +36,8 @@ def patient_signup(data: PatientSignup, request: Request, response: Response, db
         db.insert(user)
     except DuplicateKeyError:
         raise HTTPException(409, "Email is already registered") from None
-    issue_session(response, db, user)
+    issue_session(response, db, user, verification_only=True)
+    clear_session(request, response, db, verification_only=False)
     return user_dict(user, db)
 
 
@@ -81,7 +82,8 @@ def doctor_signup(data: DoctorSignup, request: Request, response: Response, db: 
                        "Your registration matched the NMC register." if matched else "Your profile is pending admin review.")
     except DuplicateKeyError:
         raise HTTPException(409, "Email or medical registration is already in use") from None
-    issue_session(response, db, user)
+    issue_session(response, db, user, verification_only=True)
+    clear_session(request, response, db, verification_only=False)
     return user_dict(user, db)
 
 
@@ -96,18 +98,16 @@ def login(data: LoginInput, request: Request, response: Response, db: MongoStore
         raise HTTPException(401, "Invalid email or password")
     if user.suspended_at:
         raise HTTPException(403, "This account is suspended. Contact MediConnect for assistance.")
-    issue_session(response, db, user)
+    pending = contact_verification_required(user)
+    issue_session(response, db, user, verification_only=pending)
+    clear_session(request, response, db, verification_only=not pending)
     return user_dict(user, db)
 
 
 @router.post("/logout")
 def logout(request: Request, response: Response, db: MongoStore = Depends(get_store)):
-    token = request.cookies.get(COOKIE_NAME)
-    if token:
-        login_session = db.get(LoginSession, token_hash(token))
-        if login_session:
-            db.delete(login_session)
-    response.delete_cookie(COOKIE_NAME, path="/")
+    clear_session(request, response, db, verification_only=False)
+    clear_session(request, response, db, verification_only=True)
     return {"ok": True}
 
 
@@ -124,14 +124,17 @@ def confirm_password_reset(data: PasswordResetInput, request: Request, db: Mongo
 
 
 @router.get("/me")
-def me(user: User = Depends(session_user), db: MongoStore = Depends(get_store)):
+def me(user: User = Depends(current_user), db: MongoStore = Depends(get_store)):
     return user_dict(user, db)
 
 
-def require_contact_onboarding(user: User = Depends(session_user)) -> User:
-    if user.role not in {"patient", "doctor"}:
-        raise HTTPException(403, "Contact verification is for patient and doctor accounts")
-    return user
+def require_contact_onboarding(request: Request, db: MongoStore = Depends(get_store)) -> User:
+    return load_session_user(request, db, verification_only=True)
+
+
+@router.get("/verification")
+def verification(user: User = Depends(require_contact_onboarding), db: MongoStore = Depends(get_store)):
+    return user_dict(user, db)
 
 
 @router.post("/contacts/{channel}/send")
@@ -141,9 +144,14 @@ def send_contact_code(channel: ContactChannel, request: Request, user: User = De
 
 
 @router.post("/contacts/{channel}/verify")
-def verify_contact_code(channel: ContactChannel, data: ContactCodeInput, user: User = Depends(require_contact_onboarding),
+def verify_contact_code(channel: ContactChannel, data: ContactCodeInput, request: Request, response: Response,
+                        user: User = Depends(require_contact_onboarding),
                         db: MongoStore = Depends(get_store)):
-    return user_dict(check_code(db, user, channel, data.code), db)
+    user = check_code(db, user, channel, data.code)
+    if not contact_verification_required(user):
+        issue_session(response, db, user)
+        clear_session(request, response, db, verification_only=True)
+    return user_dict(user, db)
 
 
 @router.put("/contacts/{channel}")

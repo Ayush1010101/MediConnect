@@ -11,7 +11,7 @@ from pymongo.errors import DuplicateKeyError
 from . import contact_verification as otp
 from .db import MongoStore, utcnow
 from .models import PasswordResetChallenge, User
-from .security import hash_password, limit_requests
+from .security import hash_password, limit_requests, lock_account
 
 log = logging.getLogger(__name__)
 
@@ -36,22 +36,27 @@ def request_reset(db: MongoStore, email: str, source: str, background_tasks: Bac
 
 
 def send_reset(db: MongoStore, email: str, secret: bytes, key: str) -> None:
-    user = db.first(User, {"email": email, "email_verified_at": {"$type": "date"}, "suspended_at": None})
-    if not user:
-        return
-
     now = utcnow()
     code = f"{secrets.randbelow(1_000_000):06d}"
     nonce = secrets.token_hex(16)
-    fields = {"user_id": user.id, "generation": user.session_generation, "nonce": nonce,
-              "digest": code_digest(secret, key, nonce, code), "sent_at": now,
-              "expires_at": now + otp.CODE_LIFETIME, "attempts": 0}
+
+    def create(tx):
+        user = lock_account(tx, {"email": email, "email_verified_at": {"$type": "date"}, "suspended_at": None})
+        if not user:
+            return False
+        fields = {"user_id": user.id, "generation": user.session_generation, "nonce": nonce,
+                  "digest": code_digest(secret, key, nonce, code), "sent_at": now,
+                  "expires_at": now + otp.CODE_LIFETIME, "attempts": 0}
+        if tx.get(PasswordResetChallenge, key):
+            return bool(tx.update(PasswordResetChallenge, {"_id": key, "sent_at": {"$lte": now - otp.RESEND_INTERVAL}}, fields))
+        tx.insert(PasswordResetChallenge(key=key, **fields))
+        return True
+
     try:
-        db.insert(PasswordResetChallenge(key=key, **fields))
-    except DuplicateKeyError:
-        updated = db.update(PasswordResetChallenge, {"_id": key, "sent_at": {"$lte": now - otp.RESEND_INTERVAL}}, fields)
-        if not updated:
+        if not db.run_transaction(create):
             return
+    except DuplicateKeyError:
+        return
 
     try:
         otp.deliver_email(email, "Your MediConnect password reset code",

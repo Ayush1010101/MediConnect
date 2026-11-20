@@ -156,5 +156,9 @@ class AdminAccountStatus(BaseModel):
     reason: CleanText = Field(min_length=5, max_length=500)
 
 
+class AdminAccountDeletion(BaseModel):
+    email: CleanText = Field(min_length=1, max_length=320)
+
+
 class AdminGrant(BaseModel):
     reason: CleanText = Field(min_length=5, max_length=500)

@@ -12,21 +12,26 @@ from ..db import MongoStore, as_utc, get_store, utcnow
 from ..holds import expire_hold
 from ..models import Appointment, DoctorProfile, GuestChallenge, GuestPatient, GuestSession, Slot
 from ..schemas import CancelInput, GuestBookingInput, GuestCodeInput, GuestPhoneInput, VerifyPaymentInput
-from ..security import limit_requests, request_source, token_hash
+from ..security import COOKIE_NAME, limit_requests, request_source, require_role, token_hash
 from . import appointments as booking
 from .common import visible_doctor_user
 
 router = APIRouter(prefix="/guest", tags=["guest booking"])
+verified_patient = require_role("patient")
 COOKIE = "mediconnect_guest"
 COOKIE_PATH = "/api/v1/guest"
 SESSION_SECONDS = 7 * 86400
 
 
-def _guest_token(request: Request) -> str:
+def _guest_session_key(request: Request, token: str) -> str:
+    return token_hash(f"guest-session:{request.cookies[COOKIE_NAME]}:{token}")
+
+
+def _guest_token(request: Request, _account=Depends(verified_patient)) -> str:
     token = request.cookies.get(COOKIE)
     if not token:
         raise HTTPException(401, "Verify your mobile number to manage guest bookings")
-    return token_hash(token)
+    return _guest_session_key(request, token)
 
 
 def current_guest(token: str = Depends(_guest_token), db: MongoStore = Depends(get_store)) -> GuestPatient:
@@ -61,7 +66,7 @@ def availability(db: MongoStore = Depends(get_store)):
     return results
 
 
-@router.post("/otp/send")
+@router.post("/otp/send", dependencies=[Depends(verified_patient)])
 def send_code(data: GuestPhoneInput, request: Request, db: MongoStore = Depends(get_store)):
     secret = otp._secret()
     key = otp._digest(secret, f"guest:{data.phone}")
@@ -93,7 +98,7 @@ def send_code(data: GuestPhoneInput, request: Request, db: MongoStore = Depends(
     return {"challenge": token, "expires_at": expires_at, "resend_at": now + otp.RESEND_INTERVAL}
 
 
-@router.post("/otp/verify")
+@router.post("/otp/verify", dependencies=[Depends(verified_patient)])
 def verify_code(data: GuestCodeInput, request: Request, response: Response, db: MongoStore = Depends(get_store)):
     secret = otp._secret()
     key = otp._digest(secret, f"guest:{data.phone}")
@@ -118,9 +123,9 @@ def verify_code(data: GuestCodeInput, request: Request, response: Response, db: 
             guest = db.first(GuestPatient, {"phone": data.phone})
     previous_token = request.cookies.get(COOKIE)
     if previous_token:
-        db.database.guestsessions.delete_one({"_id": token_hash(previous_token)})
+        db.database.guestsessions.delete_one({"_id": _guest_session_key(request, previous_token)})
     token = secrets.token_urlsafe(32)
-    db.insert(GuestSession(token_hash=token_hash(token), guest_id=guest.id,
+    db.insert(GuestSession(token_hash=_guest_session_key(request, token), guest_id=guest.id,
                            expires_at=utcnow() + timedelta(seconds=SESSION_SECONDS)))
     response.set_cookie(COOKIE, token, path=COOKIE_PATH, httponly=True, samesite="lax",
                         secure=os.getenv("APP_ENV") == "production", max_age=SESSION_SECONDS)
