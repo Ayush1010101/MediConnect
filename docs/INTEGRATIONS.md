@@ -77,4 +77,12 @@ To run the opt-in Gemini check, set `RUN_GEMINI_LIVE_TESTS=1` in the terminal an
 
 ## Hosted preview
 
-The Dockerfile builds the frontend, then packages it with the FastAPI backend. `render.yaml` configures the service. Set Atlas access and the appropriate provider variables on the deployed backend. Use separate development and hosted databases when seeding demo accounts.
+1. In Render, create a Blueprint from this repository and select the branch containing `render.yaml`. The Dockerfile builds the frontend and serves it with the FastAPI backend from the same URL.
+2. Set `MONGODB_URI` to your hosted Atlas connection string. Give its database user read and write access to the database named by `MONGODB_DB_NAME`, which defaults to `mediconnect`. In Atlas Network Access, allow the outbound IP ranges shown under **Connect → Outbound** for the Render service. The `/api/v1/health` check requires a working database connection and index creation. [Render Atlas setup](https://render.com/docs/connect-to-mongodb-atlas)
+3. Fill in the Resend, Twilio and Razorpay variables prompted by the Blueprint. For an existing service, enter any missing values under **Environment**. Render generates `OTP_SECRET` and selects Resend for email verification. In Razorpay Test Mode, enable automatic capture and register the deployed URL plus `/api/v1/payments/razorpay/webhook` for `payment.captured` events. [Render Blueprint environment variables](https://render.com/docs/blueprint-spec#setting-environment-variables)
+4. For a fresh database, run `python seed.py` from `backend/` with the hosted database connection and `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` set locally. This creates the first administrator. Use a separate database for local development and enable demo seeding only if the hosted preview needs fictional accounts and slots.
+5. After deployment, open `/` and confirm `/api/v1/health` returns `{"status":"ok"}`. Run the applicable checks above to verify the configured providers.
+
+Set `NOTIFICATION_EMAIL_ENABLED=1` in Render if you want email copies of in-app notices. To enable prescription uploads with Gemini, apply the [MongoDB schema](DATABASE.md#audit-and-setup) and set `GEMINI_API_KEY`, `PRESCRIPTIONS_ENABLED=1`, `PRESCRIPTION_DOCTOR_IDS`, `PRESCRIPTION_RETENTION_DAYS` and `PRESCRIPTION_AUDIT_RETENTION_DAYS` on the service. The doctor IDs must refer to eligible published doctors in the hosted database.
+
+Render's free service sleeps after 15 minutes without inbound traffic. Payment reconciliation, prescription processing and notification email workers pause while the service sleeps. [Render free service limits](https://render.com/docs/free)

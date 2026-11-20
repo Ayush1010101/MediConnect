@@ -429,7 +429,7 @@ as its health-check path.
 
 ### Deployment Environment Variables
 
-Production secrets should be configured through the hosting provider's environment-variable system.
+Follow the [hosted setup checklist](docs/INTEGRATIONS.md#hosted-preview) for Atlas access, provider credentials, initial administrator setup and deployment checks. Enter production secrets in the Render dashboard.
 
 Do not place production credentials directly inside:
 
