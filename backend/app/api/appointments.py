@@ -6,10 +6,10 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pymongo.errors import DuplicateKeyError
 
-from .. import payments, prescriptions
+from .. import google_calendar, payments, prescriptions, video_meetings
 from ..db import MongoStore, as_utc, get_store, utcnow
 from ..holds import expire_doctor_holds, expire_hold
-from ..models import AdminAction, Appointment, DoctorProfile, PaymentAttempt, Refund, Review, Slot, User
+from ..models import AdminAction, Appointment, DoctorProfile, PaymentAttempt, Refund, Review, Slot, User, VideoMeeting
 from ..notifications import add_notice
 from ..refunds import queue_refund, refund_dict
 from ..schemas import BookingInput, CancelInput, ReviewInput, VerifyPaymentInput
@@ -39,6 +39,7 @@ def appointment_dict(db: MongoStore, item: Appointment) -> dict:
             "clinic_address": profile.clinic_address, "hold_expires_at": item.hold_expires_at,
             "can_cancel": can_cancel(item, slot, utcnow()),
             "payment_processing": bool(attempt and attempt.status == "authorized"),
+            "meeting_status": video_meetings.state(db, item),
             "cancelled_at": item.cancelled_at, "cancelled_by": item.cancelled_by,
             "cancellation_fee_paise": item.cancellation_fee_paise,
             "refund": refund_dict(refund) if refund else None}
@@ -79,11 +80,14 @@ def book_slot(db: MongoStore, slot_id: int, *, patient_id: int | None = None,
     amount = profile.online_fee_paise if slot.mode == "online" else profile.clinic_fee_paise
     if expected_amount_paise is not None and expected_amount_paise != amount:
         raise HTTPException(409, "The consultation fee changed. Review the updated price before booking.")
+    use_google_meet = slot.mode == "online" and patient_id is not None and google_calendar.enabled()
+    if use_google_meet:
+        video_meetings.require_connection(db, slot.doctor_id, verify_access=True)
     appointment = Appointment(id=db.next_id(Appointment), slot_id=slot.id, doctor_id=slot.doctor_id,
                               patient_id=patient_id, guest_patient_id=guest_id, guest_name=guest_name,
                               mode=slot.mode, amount_paise=amount,
                               hold_expires_at=min(start, now + timedelta(minutes=HOLD_MINUTES)),
-                              room_name="MediConnect-" + secrets.token_urlsafe(24) if slot.mode == "online" else None)
+                              room_name="MediConnect-" + secrets.token_urlsafe(24) if slot.mode == "online" and not use_google_meet else None)
     def lock_participants(tx):
         participants = [(slot.doctor_id, "doctor"), (patient_id, "patient")] if patient_id else [(slot.doctor_id, "doctor")]
         for account_id, role in sorted(participants):
@@ -96,11 +100,15 @@ def book_slot(db: MongoStore, slot_id: int, *, patient_id: int | None = None,
 
     def reserve(tx):
         lock_participants(tx)
+        if use_google_meet:
+            video_meetings.require_connection(tx, slot.doctor_id)
         claimed = tx.update(Slot, {"_id": slot.id, "status": "available", "start_at": {"$gt": utcnow()}},
                             {"status": "held", "held_until": appointment.hold_expires_at, "appointment_id": appointment.id})
         if not claimed:
             raise HTTPException(409, "Slot is no longer available")
         tx.insert(appointment)
+        if use_google_meet:
+            video_meetings.reserve(tx, appointment)
 
     try:
         db.run_transaction(reserve)
@@ -136,12 +144,21 @@ def book_slot(db: MongoStore, slot_id: int, *, patient_id: int | None = None,
 
 @router.post("/appointments", status_code=201)
 def book(data: BookingInput, user: User = Depends(require_role("patient")), db: MongoStore = Depends(get_store)):
-    return book_slot(db, data.slot_id, patient_id=user.id, patient_generation=user.session_generation)
+    return book_slot(db, data.slot_id, patient_id=user.id, patient_generation=user.session_generation,
+                     expected_amount_paise=data.expected_amount_paise)
 
 
 @router.get("/appointments")
 def appointments(user: User = Depends(current_user), db: MongoStore = Depends(get_store)):
-    personal = has_patient_access(user)
+    return list_appointments(db, user, personal=has_patient_access(user))
+
+
+@router.get("/doctor/appointments")
+def practice_appointments(user: User = Depends(require_role("doctor")), db: MongoStore = Depends(get_store)):
+    return list_appointments(db, user, personal=False)
+
+
+def list_appointments(db: MongoStore, user: User, *, personal: bool):
     if personal:
         doctor_ids = {row.doctor_id for row in db.find(Appointment, {"patient_id": user.id, "status": "pending_payment"})}
         for doctor_id in doctor_ids:
@@ -248,12 +265,13 @@ def reconcile_capture(db: MongoStore, order_id: str, payment_id: str, amount_pai
                 _release(tx, current.slot_id, current.id)
             queue_refund(tx, current.id, payment_id, amount_paise)
             add_notice(tx, current.patient_id, "late_payment",
-                       "A payment arrived after booking closed. A full test refund has been queued.", appointment_id=current.id)
+                       "A payment arrived after booking closed. A full refund has been queued.", appointment_id=current.id)
             return current, True
         current = tx.update(Appointment, {"_id": current.id, "status": "pending_payment"},
                             {"status": "confirmed", "paid_at": now})
         tx.update(PaymentAttempt, {"_id": attempt.id},
                   {"status": "captured", "razorpay_payment_id": payment_id, "next_check_at": None})
+        video_meetings.queue(tx, current, now)
         add_notice(tx, current.patient_id, "booking_confirmed", "Your appointment was confirmed.", appointment_id=current.id)
         has_prescription = prescriptions.share_draft(tx, current, now)
         notice = ("A new appointment has been booked. Open the appointment to see the attached prescription."
@@ -402,6 +420,8 @@ def cancel_in_transaction(tx: MongoStore, appointment_id: int, actor: str, expec
         if latest.status == "cancelled":
             return latest
         raise HTTPException(409, "Appointment state changed. Refresh and try again.")
+    if current.mode == "online" and not current.room_name:
+        video_meetings.cancel(tx, current.id)
     if changed.prescription_revision:
         actor_id = admin_id if admin_id is not None else (current.doctor_id if actor == "doctor" else current.patient_id)
         prescriptions.remove(tx, {"_id": appointment_id}, "cancelled", actor_id=actor_id)
@@ -409,7 +429,7 @@ def cancel_in_transaction(tx: MongoStore, appointment_id: int, actor: str, expec
               {"status": "available", "held_until": None, "appointment_id": None})
     if quote["refund_paise"]:
         queue_refund(tx, current.id, attempt.razorpay_payment_id, quote["refund_paise"])
-    patient_message = "Your appointment was cancelled." + (" Your test refund has been queued." if quote["refund_paise"] else "")
+    patient_message = "Your appointment was cancelled." + (" Your refund has been queued." if quote["refund_paise"] else "")
     add_notice(tx, current.patient_id, "booking_cancelled", patient_message, appointment_id=current.id)
     doctor_message = ("MediConnect cancelled an appointment." if admin_id is not None
                       else "An appointment was cancelled. The time is available again.")
@@ -465,13 +485,20 @@ def meeting_for(db: MongoStore, item: Appointment) -> dict:
         raise HTTPException(403, "The meeting opens 15 minutes before the appointment")
     if now > as_utc(slot.end_at) + timedelta(minutes=30):
         raise HTTPException(403, "The meeting window has closed")
-    return {"room_name": item.room_name, "domain": "meet.jit.si"}
+    if item.room_name:
+        return {"room_name": item.room_name, "domain": "meet.jit.si"}
+    meeting = db.get(VideoMeeting, item.id)
+    if meeting and meeting.status == "ready" and meeting.url:
+        return {"provider": "google_meet", "url": meeting.url}
+    if meeting and meeting.status in {"queued", "reserved"}:
+        raise HTTPException(409, "Your Google Meet link is being prepared. Try again shortly.")
+    raise HTTPException(409, "Your video link is currently unavailable.")
 
 
 @router.get("/appointments/{appointment_id}/meeting")
 def meeting(appointment_id: int, user: User = Depends(current_user), db: MongoStore = Depends(get_store)):
-    item, _ = participant(db, appointment_id, user)
-    return meeting_for(db, item)
+    item, viewer_role = participant(db, appointment_id, user)
+    return {**meeting_for(db, item), "viewer_role": viewer_role}
 
 
 @router.post("/appointments/{appointment_id}/review", status_code=201)

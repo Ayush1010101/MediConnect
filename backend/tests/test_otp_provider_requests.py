@@ -1,9 +1,7 @@
 import json
 import re
 import smtplib
-from base64 import b64decode
 from datetime import timedelta
-from urllib.parse import parse_qs
 from unittest.mock import MagicMock
 
 import httpx
@@ -21,75 +19,42 @@ from app.security import hash_password
 
 
 @pytest.fixture
-def twilio_config(monkeypatch):
-    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC" + "1" * 32)
-    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "fictional-token")
-    monkeypatch.setenv("TWILIO_MESSAGING_SERVICE_SID", "MG" + "2" * 32)
-
-
-def test_email_and_sms_use_provider_contracts_and_the_entered_destination(monkeypatch, twilio_config):
+def resend_config(monkeypatch):
     monkeypatch.setenv("OTP_EMAIL_PROVIDER", "resend")
     monkeypatch.setenv("RESEND_API_KEY", "re_fictional_test")
     monkeypatch.setenv("OTP_EMAIL_FROM", "MediConnect <accounts@example.com>")
-    reached = []
 
+
+def test_email_verification_uses_resend_and_the_entered_destination(monkeypatch, resend_config):
     def handle(request):
-        reached.append(request.url.host)
         assert request.method == "POST"
-        if request.url.host == "api.resend.com":
-            assert request.url.path == "/emails"
-            assert request.headers["Authorization"] == "Bearer re_fictional_test"
-            data = json.loads(request.content)
-            assert data["from"] == "MediConnect <accounts@example.com>"
-            assert data["to"] == ["patient@example.com"]
-            assert "381256" in data["text"]
-            return httpx.Response(200, json={"id": "sandbox-email"})
-        assert request.url.host == "api.twilio.com"
-        assert request.url.path == "/2010-04-01/Accounts/AC" + "1" * 32 + "/Messages.json"
-        scheme, credentials = request.headers["Authorization"].split()
-        assert scheme == "Basic"
-        assert b64decode(credentials).decode() == "AC" + "1" * 32 + ":fictional-token"
-        data = parse_qs(request.content.decode())
-        assert data["MessagingServiceSid"] == ["MG" + "2" * 32]
-        assert data["To"] == ["+919876543210"]
-        assert "752839" in data["Body"][0]
-        assert data["ValidityPeriod"] == ["600"]
-        return httpx.Response(201, json={"sid": "SM" + "3" * 32, "status": "queued"})
+        assert request.url.host == "api.resend.com"
+        assert request.url.path == "/emails"
+        assert request.headers["Authorization"] == "Bearer re_fictional_test"
+        body = json.loads(request.content)
+        assert body["from"] == "MediConnect <accounts@example.com>"
+        assert body["to"] == ["patient@example.com"]
+        assert "381256" in body["text"]
+        return httpx.Response(200, json={"id": "sandbox-email"})
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         monkeypatch.setattr(httpx, "post", client.post)
-        deliver_code("email", "patient@example.com", "381256")
-        deliver_code("phone", "+919876543210", "752839")
-    assert reached == ["api.resend.com", "api.twilio.com"]
+        deliver_code("patient@example.com", "381256")
 
 
-@pytest.mark.parametrize("payload", [
-    {"status": "accepted"}, {"sid": " ", "status": "accepted"}, {"sid": "SMdemo"},
-    {"sid": "SMdemo", "status": "failed"}, {"sid": "SMdemo", "status": "undelivered"},
-    {"sid": "SMdemo", "status": ["accepted"]},
-])
-def test_sms_requires_provider_acceptance(monkeypatch, twilio_config, payload):
-    transport = httpx.MockTransport(lambda _request: httpx.Response(201, json=payload))
+@pytest.mark.parametrize("payload", [{}, {"id": " "}, {"id": "email-example", "status": "failed"}])
+def test_resend_requires_provider_acceptance(monkeypatch, resend_config, payload):
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=payload))
     with httpx.Client(transport=transport) as client:
         monkeypatch.setattr(httpx, "post", client.post)
         with pytest.raises(HTTPException) as exc:
-            deliver_code("phone", "+919876543210", "752839")
+            deliver_code("recipient@example.com", "752839")
     assert exc.value.status_code == 503
-
-
-def test_sms_missing_service_fails_before_connecting(monkeypatch, twilio_config):
-    monkeypatch.setenv("TWILIO_MESSAGING_SERVICE_SID", " ")
-    send = MagicMock()
-    monkeypatch.setattr(httpx, "post", send)
-    with pytest.raises(HTTPException) as exc:
-        deliver_code("phone", "+919876543210", "752839")
-    assert exc.value.status_code == 503
-    send.assert_not_called()
 
 
 @pytest.fixture
-def sms_api(monkeypatch, twilio_config):
-    database = mongomock.MongoClient(tz_aware=True)["mediconnect_sms_test"]
+def email_api(monkeypatch, resend_config):
+    database = mongomock.MongoClient(tz_aware=True)["mediconnect_email_test"]
     ensure_indexes(database)
     store = MongoStore(database)
     monkeypatch.setitem(app.dependency_overrides, get_store, lambda: store)
@@ -98,82 +63,86 @@ def sms_api(monkeypatch, twilio_config):
         yield client, store
 
 
-def test_account_verifies_sms_code_sent_through_twilio(monkeypatch, sms_api):
-    client, store = sms_api
+def test_account_verifies_email_code_sent_through_resend(monkeypatch, email_api):
+    client, store = email_api
     signup = client.post("/api/v1/auth/patient-signup", json={
-        "email": "patient@example.com", "password": "testpass123", "full_name": "Demo Patient", "phone": "98765 43210",
+        "email": "patient@example.com", "password": "Orchard glacier lantern", "full_name": "Demo Patient", "phone": "98765 43210",
     })
     assert signup.status_code == 201
     user_id = signup.json()["id"]
-    store.update(User, {"_id": user_id}, {"email_verified_at": utcnow()})
-    codes = iter([1234, 654321])
+    codes = iter([1234, 987654, 654321])
     monkeypatch.setattr(otp.secrets, "randbelow", lambda maximum: next(codes))
     sent = []
 
     def handle(request):
-        fields = parse_qs(request.content.decode())
-        assert fields["To"] == ["+919876543210"]
-        code, = re.findall(r"\b[0-9]{6}\b", fields["Body"][0])
+        fields = json.loads(request.content)
+        assert fields["to"] == ["patient@example.com"]
+        code, = re.findall(r"\b[0-9]{6}\b", fields["text"])
         sent.append(code)
-        return httpx.Response(201, json={"sid": "SM" + "3" * 32, "status": "accepted"})
+        if len(sent) == 2:
+            return httpx.Response(400, json={"message": "private provider details"})
+        return httpx.Response(200, json={"id": "sandbox-email"})
 
-    path = "/api/v1/auth/contacts/phone"
+    path = "/api/v1/auth/contacts/email"
     with httpx.Client(transport=httpx.MockTransport(handle)) as provider:
         monkeypatch.setattr(httpx, "post", provider.post)
         first = client.post(f"{path}/send")
         assert first.status_code == 200
         assert sent == ["001234"]
         assert sent[0] not in first.text
-        assert store.get(User, user_id).phone_code["digest"] != sent[0]
+        assert store.get(User, user_id).email_code["digest"] != sent[0]
         assert client.post(f"{path}/send").status_code == 429
-        store.update(User, {"_id": user_id}, {"phone_code.sent_at": utcnow() - timedelta(minutes=2)})
+        store.update(User, {"_id": user_id}, {"email_code.sent_at": utcnow() - timedelta(minutes=2)})
+        failed = client.post(f"{path}/send")
+        assert failed.status_code == 503
+        assert "private provider details" not in failed.text
+        assert store.get(User, user_id).email_code is None
         assert client.post(f"{path}/send").status_code == 200
-        assert sent == ["001234", "654321"]
+        assert sent == ["001234", "987654", "654321"]
 
     assert client.post(f"{path}/verify", json={"code": sent[0]}).status_code == 400
-    verified = client.post(f"{path}/verify", json={"code": sent[1]})
+    verified = client.post(f"{path}/verify", json={"code": sent[-1]})
     assert verified.status_code == 200
-    assert verified.json()["contacts"]["phone"]["verified"] is True
+    assert verified.json()["contacts"]["email"]["verified"] is True
     assert verified.json()["verification_required"] is False
-    assert store.get(User, user_id).phone_code is None
+    assert store.get(User, user_id).email_code is None
 
 
-def test_guest_retries_a_twilio_failure_and_uses_the_code_once(monkeypatch, sms_api):
-    client, store = sms_api
-    verified_at = utcnow()
+def test_guest_retries_an_email_delivery_failure_and_uses_the_code_once(monkeypatch, email_api):
+    client, store = email_api
     store.insert(User(email="patient@example.com", full_name="Demo Patient", phone="+919876543210", role="patient",
-                      password_hash=hash_password("testpass123"), email_verified_at=verified_at, phone_verified_at=verified_at))
+                      password_hash=hash_password("testpass123"), email_verified_at=utcnow()))
     assert client.post("/api/v1/auth/login", json={"email": "patient@example.com", "password": "testpass123"}).status_code == 200
     codes = iter([123456, 752839])
     monkeypatch.setattr(otp.secrets, "randbelow", lambda maximum: next(codes))
     sent = []
 
     def handle(request):
-        fields = parse_qs(request.content.decode())
-        assert fields["To"] == ["+919876543211"]
-        code, = re.findall(r"\b[0-9]{6}\b", fields["Body"][0])
+        fields = json.loads(request.content)
+        assert fields["to"] == ["guest@example.com"]
+        code, = re.findall(r"\b[0-9]{6}\b", fields["text"])
         sent.append(code)
         if len(sent) == 1:
             return httpx.Response(400, json={"message": "private provider details"})
-        return httpx.Response(201, json={"sid": "SM" + "3" * 32, "status": "accepted"})
+        return httpx.Response(200, json={"id": "sandbox-email"})
 
-    phone = {"phone": "98765 43211"}
+    email = {"email": "guest@example.com"}
     path = "/api/v1/guest/otp"
     with httpx.Client(transport=httpx.MockTransport(handle)) as provider:
         monkeypatch.setattr(httpx, "post", provider.post)
-        failed = client.post(f"{path}/send", json=phone)
+        failed = client.post(f"{path}/send", json=email)
         assert failed.status_code == 503
         assert "private provider details" not in failed.text
         assert store.find(GuestChallenge) == []
-        delivered = client.post(f"{path}/send", json=phone)
+        delivered = client.post(f"{path}/send", json=email)
         assert delivered.status_code == 200
 
     assert sent == ["123456", "752839"]
     challenge = delivered.json()
     assert challenge.keys() == {"challenge", "expires_at", "resend_at"}
-    verify = {**phone, "challenge": challenge["challenge"], "code": sent[-1]}
-    assert client.post(f"{path}/verify", json=verify).json() == {"phone": "+919876543211"}
-    assert client.get("/api/v1/guest/session").status_code == 200
+    verify = {**email, "challenge": challenge["challenge"], "code": sent[-1]}
+    assert client.post(f"{path}/verify", json=verify).json() == email
+    assert client.get("/api/v1/guest/session").json() == email
     assert client.post(f"{path}/verify", json=verify).status_code == 400
 
 
@@ -197,7 +166,7 @@ def smtp_account(monkeypatch):
 def test_smtp_authenticates_over_tls_and_sends_to_entered_email(monkeypatch, smtp_account, port):
     factory, smtp = smtp_account
     monkeypatch.setenv("SMTP_PORT", str(port))
-    deliver_code("email", "recipient@example.com", "381256")
+    deliver_code("recipient@example.com", "381256")
     assert factory.call_args.args == ("smtp.gmail.com", port)
     assert factory.call_args.kwargs["timeout"] == 8
     if port == 587:
@@ -226,7 +195,7 @@ def test_smtp_failures_return_safe_error(smtp_account, failure):
     else:
         smtp.send_message.return_value = {"recipient@example.com": (550, b"rejected")}
     with pytest.raises(HTTPException) as exc:
-        deliver_code("email", "recipient@example.com", "381256")
+        deliver_code("recipient@example.com", "381256")
     assert exc.value.status_code == 503
     assert "private" not in exc.value.detail
 
@@ -235,7 +204,7 @@ def test_smtp_missing_password_fails_before_connecting(monkeypatch, smtp_account
     factory, _ = smtp_account
     monkeypatch.setenv("SMTP_PASSWORD", "")
     with pytest.raises(HTTPException) as exc:
-        deliver_code("email", "recipient@example.com", "381256")
+        deliver_code("recipient@example.com", "381256")
     assert exc.value.status_code == 503
     factory.assert_not_called()
 

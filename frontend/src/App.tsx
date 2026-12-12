@@ -1,34 +1,43 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowRight, BadgeCheck, CalendarDays, Check, CreditCard, HeartPulse, Hospital, MapPin, Menu, Search, Star, Stethoscope, Video, X } from 'lucide-react'
 import { api, ApiError, dateOnly, dateTime, doctorDisplayName, indiaDate, post, rupees } from './api'
 import type { Appointment, Checkout, Doctor, Slot, User, VisitMode } from './api'
-import { accountPath, AuthContext, ErrorBox, fetchAccount, ForgotPassword, Login, Signup, useAuth, VerifyContacts } from './Account'
+import { accountPath, AccountSettings, AuthContext, ErrorBox, fetchAccount, ForgotPassword, Login, Signup, useAuth, VerifyContacts } from './Account'
 import { CancellationPolicy, loadScript, openCheckout } from './Appointments'
 import { AdminDashboard } from './AdminDashboard'
 import { GuestManage, UrgentBooking } from './UrgentBooking'
 import { emptyPrescription, PrescriptionPicker, removePrescription, savePrescription } from './Prescriptions'
 import { Notifications } from './Notifications'
 import { Explore, Home, Rating } from './Directory'
+import { DoctorAssistant } from './DoctorAssistant'
 import { DoctorDashboard, PatientDashboard } from './Dashboards'
 import { ActionButton, Avatar, EmptyState, Loading, LoadingPreview, Skeleton } from './ui'
 
 function App() {
-  const [account, setAccount] = useState<User | null>(null)
+  const [account, updateAccount] = useState<User | null>(null)
   const user = account?.verification_required ? null : account
   const pendingVerification = account?.verification_required ? account : null
   const [ready, setReady] = useState(false)
+  const [sessionError, setSessionError] = useState(false)
+  const [sessionRevision, setSessionRevision] = useState(0)
+  const setAccount = useCallback((value: User | null) => {
+    updateAccount(value)
+    setSessionError(false)
+  }, [])
   const { pathname } = useLocation()
   useEffect(() => {
     const controller = new AbortController()
     fetchAccount(controller.signal).then(account => {
       if (!controller.signal.aborted) setAccount(account)
-    }).catch(() => {}).finally(() => {
+    }).catch(() => {
+      if (!controller.signal.aborted) setSessionError(true)
+    }).finally(() => {
       if (!controller.signal.aborted) setReady(true)
     })
     return () => controller.abort()
-  }, [])
+  }, [sessionRevision, setAccount])
   useEffect(() => {
     if (!ready) return
     window.scrollTo(0, 0)
@@ -41,23 +50,33 @@ function App() {
   return <AuthContext.Provider value={{ user, pendingVerification, setAccount }}>
     <a className="skip-link" href="#main-content">Skip to content</a>
     <Header />
-    <main id="main-content" tabIndex={-1}><Routes>
+    <main id="main-content" tabIndex={-1}>
+      {sessionError && <div className="shell"><ErrorBox message="We couldn’t check your sign-in session." />
+        <button className="outline-button small" onClick={() => {
+          setSessionError(false)
+          setReady(false)
+          setSessionRevision(value => value + 1)
+        }}>Retry session check</button></div>}
+      <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/doctors" element={<Explore />} />
-      <Route path="/doctors/:id" element={<DoctorDetail />} />
+      <Route path="/doctors/:id" element={<DoctorDetail key={pathname} />} />
       <Route path="/login" element={<Login />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/urgent" element={<UrgentBooking />} />
       <Route path="/urgent/manage" element={<RequireAccount patient><GuestManage /></RequireAccount>} />
-      <Route path="/urgent/meeting/:id" element={<RequireAccount patient><Meeting guest /></RequireAccount>} />
+      <Route path="/urgent/meeting/:id" element={<RequireAccount patient><Meeting key={pathname} guest /></RequireAccount>} />
       <Route path="/verify-contacts" element={<VerifyContacts />} />
+      <Route path="/account" element={<RequireAccount><AccountSettings /></RequireAccount>} />
       <Route path="/dashboard" element={<RequireAccount>{user?.role === 'doctor' ? <DoctorDashboard key={user.id} /> : <PatientDashboard key={user?.id} />}</RequireAccount>} />
+      <Route path="/practice" element={<RequireAccount>{user?.practice_access ? <DoctorDashboard key={user.id} /> : <Navigate to="/dashboard" replace />}</RequireAccount>} />
       <Route path="/admin/:section?" element={<RequireAdmin><AdminDashboard /></RequireAdmin>} />
-      <Route path="/meeting/:id" element={<RequireAccount><Meeting /></RequireAccount>} />
+      <Route path="/meeting/:id" element={<RequireAccount><Meeting key={pathname} /></RequireAccount>} />
       <Route path="*" element={<NotFound />} />
     </Routes></main>
     <Footer />
+    {account?.role !== 'doctor' && <DoctorAssistant key={account?.id ?? 'visitor'} />}
   </AuthContext.Provider>
 }
 
@@ -108,7 +127,10 @@ function Header() {
       <NavLink to="/doctors" onClick={() => setOpen(false)}>Find doctors</NavLink>
       {user && <NavLink to={user.role === 'admin' ? '/admin' : '/dashboard'} onClick={() => setOpen(false)}>{user.role === 'admin' ? 'Admin panel' : user.role === 'doctor' ? 'My practice' : 'My appointments'}</NavLink>}
       {user?.role === 'admin' && <NavLink to="/dashboard" onClick={() => setOpen(false)}>My appointments</NavLink>}
+      {user?.role === 'admin' && user.practice_access && <NavLink to="/practice" onClick={() => setOpen(false)}>My practice</NavLink>}
       <NavLink to="/urgent" onClick={() => setOpen(false)}>Urgent appointments</NavLink>
+      <a className="outline-button small" href="/lumiaq/" onClick={() => setOpen(false)}>Open LuMIAQ</a>
+      {user && <NavLink to="/account" onClick={() => setOpen(false)}>Account</NavLink>}
       {pendingVerification && <Link className="mobile-join" to="/verify-contacts" onClick={() => setOpen(false)}>Continue verification</Link>}
       {(user || pendingVerification) && <ActionButton className="text-button mobile-sign-out" pending={loggingOut} pendingLabel={user ? 'Signing out…' : 'Exiting…'} onClick={logout}>{user ? 'Sign out' : 'Exit verification'}</ActionButton>}
       {!user && !pendingVerification && <Link to="/signup?role=doctor" onClick={() => setOpen(false)}>For doctors</Link>}
@@ -176,17 +198,16 @@ function DoctorDetail() {
   const visibleSlots = modeSlots.filter(slot => indiaDate(slot.start_at) === shownDate)
   const selectedMissing = !!slotId && slots !== null && !selected
   const directory = { pathname: '/doctors', search: state?.directoryQuery ?? '' }
-  const fee = rupees((mode === 'clinic' ? doctor?.clinic_fee_rupees ?? 0 : doctor?.online_fee_rupees ?? 0) * 100)
+  const feePaise = (mode === 'clinic' ? doctor?.clinic_fee_rupees ?? 0 : doctor?.online_fee_rupees ?? 0) * 100
   const busy = bookingStatus !== ''
 
   useEffect(() => {
     const controller = new AbortController()
     setDoctor(null)
     setProfileError('')
-    setError('')
-    setPrescription(emptyPrescription)
-    setReservation(null)
-    api<DoctorDetailData>(`/doctors/${id}`, { signal: controller.signal }).then(setDoctor).catch(err => {
+    api<DoctorDetailData>(`/doctors/${id}`, { signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted) setDoctor(value)
+    }).catch(err => {
       if (!controller.signal.aborted) setProfileError(err.message)
     })
     return () => controller.abort()
@@ -196,7 +217,9 @@ function DoctorDetail() {
     const controller = new AbortController()
     setSlots(null)
     setSlotError('')
-    api<Slot[]>(`/doctors/${id}/slots`, { signal: controller.signal }).then(setSlots).catch(err => {
+    api<Slot[]>(`/doctors/${id}/slots`, { signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted) setSlots(value)
+    }).catch(err => {
       if (!controller.signal.aborted) setSlotError(err.message)
     })
     return () => controller.abort()
@@ -230,14 +253,16 @@ function DoctorDetail() {
     setBookingStatus('Reserving time…')
     setError('')
     let checkoutAppointmentId: number | undefined
+    let reserving = !reservation
     try {
       let result = reservation
       if (!result && selected) {
-        result = await post<BookingReservation>('/appointments', { slot_id: selected.id })
+        result = await post<BookingReservation>('/appointments', { slot_id: selected.id, expected_amount_paise: feePaise })
         setSlots(rows => rows?.filter(slot => slot.id !== selected.id) ?? [])
         choose(mode)
       }
       if (!result) return
+      reserving = false
       const appointmentId = result.appointment.id
       if (attach) {
         setBookingStatus('Uploading photos…')
@@ -263,7 +288,8 @@ function DoctorDetail() {
         navigate(`/dashboard?appointment=${checkoutAppointmentId}`, { state: { checkoutError: message } })
       } else {
         setError(message)
-        if (!reservation && err instanceof ApiError && err.status === 409) {
+        if (reserving && err instanceof ApiError && [404, 409].includes(err.status)) {
+          setProfileRevision(value => value + 1)
           setSlotRevision(value => value + 1)
         }
       }
@@ -295,7 +321,7 @@ function DoctorDetail() {
       </div>
     </LoadingPreview>
   </div>
-  const nextLabel = user ? 'Continue to test payment' : pendingVerification ? 'Finish verification to book' : 'Sign in to book'
+  const nextLabel = user ? 'Continue to payment' : pendingVerification ? 'Finish verification to book' : 'Sign in to book'
   const canBook = user?.role === 'patient' || user?.role === 'admin'
   const showPrescription = (selected || reservation) && doctor.prescription_consent && canBook
   return <div className="page-shell shell">
@@ -316,7 +342,7 @@ function DoctorDetail() {
           <button className={mode === 'clinic' ? 'active' : ''} aria-pressed={mode === 'clinic'} disabled={busy || !!reservation} onClick={() => changeMode('clinic')}><Hospital size={18} /> Clinic visit</button>
           <button className={mode === 'online' ? 'active' : ''} aria-pressed={mode === 'online'} disabled={busy || !!reservation} onClick={() => changeMode('online')}><Video size={18} aria-hidden="true" /> Video visit</button>
         </div>
-        <div className="fee-row"><span>Consultation fee</span><strong>{fee}</strong></div>
+        <div className="fee-row"><span>Consultation fee</span><strong>{rupees(feePaise)}</strong></div>
         {slotError ? <><ErrorBox message={slotError} /><button type="button" className="outline-button small"
           onClick={() => setSlotRevision(value => value + 1)}>Reload times</button></>
           : !slots ? <LoadingPreview label="Loading available times…">
@@ -355,7 +381,7 @@ function DoctorDetail() {
             onClick={() => void book()}>{selected || reservation ? nextLabel : 'Choose a time to continue'} <ArrowRight size={17} aria-hidden="true" /></ActionButton>}
         {showPrescription && (prescription.photos.length > 0 || reservation) && <button type="button" className="text-button prescription-skip"
           disabled={busy} onClick={() => void book(true)}>Continue without a prescription</button>}
-        <p className="payment-note"><CreditCard size={16} /> Razorpay test checkout. No real charge.</p>
+        <p className="payment-note"><CreditCard size={16} /> Review the amount before paying with Razorpay.</p>
         <CancellationPolicy />
       </section>
       <div className="practice-details">
@@ -370,7 +396,10 @@ function DoctorDetail() {
 
 function Meeting({ guest = false }: { guest?: boolean }) {
   const { id } = useParams()
-  const [room, setRoom] = useState<{ room_name: string; domain: string } | null>(null)
+  const { user } = useAuth()
+  type Room = ({ provider: 'google_meet'; url: string } | { provider?: undefined; room_name: string; domain: string }) &
+    { viewer_role?: 'patient' | 'doctor' }
+  const [room, setRoom] = useState<Room | null>(null)
   const [error, setError] = useState('')
   const [ready, setReady] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -380,13 +409,13 @@ function Meeting({ guest = false }: { guest?: boolean }) {
     setRoom(null)
     setError('')
     setReady(false)
-    api<{ room_name: string; domain: string }>(`${guest ? '/guest' : ''}/appointments/${id}/meeting`, { signal: controller.signal })
+    api<Room>(`${guest ? '/guest' : ''}/appointments/${id}/meeting`, { signal: controller.signal })
       .then(value => { if (!controller.signal.aborted) setRoom(value) })
       .catch(err => { if (!controller.signal.aborted) setError(err.message) })
     return () => controller.abort()
   }, [attempt, guest, id])
   useEffect(() => {
-    if (!room) return
+    if (!room || room.provider === 'google_meet') return
     let disposed = false
     let instance: { dispose?: () => void } | undefined
     loadScript(`https://${room.domain}/external_api.js`).then(() => {
@@ -398,7 +427,8 @@ function Meeting({ guest = false }: { guest?: boolean }) {
     }).catch(() => { if (!disposed) setError('We couldn’t load the video service. Try again.') })
     return () => { disposed = true; instance?.dispose?.() }
   }, [room])
-  const back = guest ? '/urgent/manage' : `/dashboard?appointment=${id}`
+  const destination = room?.viewer_role === 'doctor' && user?.role === 'admin' ? '/practice' : '/dashboard'
+  const back = guest ? '/urgent/manage' : `${destination}?appointment=${id}`
   return <div className="page-shell shell">
     <nav className="breadcrumbs" aria-label="Breadcrumb"><Link to={back}>{guest ? 'Guest bookings' : 'My appointments'}</Link>
       <span aria-hidden="true">/</span><span aria-current="page">Video visit</span></nav>
@@ -408,11 +438,13 @@ function Meeting({ guest = false }: { guest?: boolean }) {
         <button className="outline-button small" onClick={() => setAttempt(value => value + 1)}>Try again</button>
         <Link className="outline-button small" to={back}>Back to appointments</Link>
       </div>
-    </> : <div className="meeting-frame">
+    </> : room?.provider === 'google_meet' ? <div className="content-card">
+      <a className="button" href={room.url} target="_blank" rel="noopener noreferrer"><Video size={18} aria-hidden="true" /> Join Google Meet</a>
+    </div> : <div className="meeting-frame">
       {!ready && <Loading>Opening video room…</Loading>}
       <div ref={host} className="meeting-host" aria-label="Video consultation room" />
     </div>}
-    <p className="meeting-note">Keep the room link private. This video room is for the demo.</p>
+    {room && <p className="meeting-note">{room.provider === 'google_meet' ? 'Keep the room link private.' : 'Keep the room link private. This video room is for the demo.'}</p>}
   </div>
 }
 

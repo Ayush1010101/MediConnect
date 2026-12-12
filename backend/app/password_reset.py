@@ -11,7 +11,7 @@ from pymongo.errors import DuplicateKeyError
 from . import contact_verification as otp
 from .db import MongoStore, utcnow
 from .models import PasswordResetChallenge, User
-from .security import hash_password, limit_requests, lock_account
+from .security import hash_password, limit_requests, lock_account, require_strong_password
 
 log = logging.getLogger(__name__)
 
@@ -73,6 +73,7 @@ def reset_password(db: MongoStore, email: str, code: str, password: str, source:
     key = reset_key(secret, email)
     limit_requests(db, "password-reset-confirm-source", source, limit=30, seconds=900)
     limit_requests(db, "password-reset-confirm-address", key, limit=15, seconds=3600)
+    require_strong_password(password)
     challenge = db.update(PasswordResetChallenge,
                           {"_id": key, "expires_at": {"$gt": utcnow()}, "attempts": {"$lt": otp.MAX_ATTEMPTS}},
                           {}, increments={"attempts": 1})

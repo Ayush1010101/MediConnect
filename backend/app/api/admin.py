@@ -159,12 +159,15 @@ def delete_account(account_id: int, data: AdminAccountDeletion, admin: Admin, db
         for collection, match in (
             ("loginsessions", {"user_id": account_id}),
             ("passwordresetchallenges", {"user_id": account_id}),
+            ("googlecalendarstates", {"doctor_id": account_id}),
+            ("googlecalendarconnections", {"_id": account_id}),
             ("notifications", {"$or": [{"user_id": account_id}, related]}),
             ("prescriptions", {"_id": appointment_ids}),
             ("prescriptionaudit", {"$or": [{"actor_id": account_id}, related]}),
             ("reviews", {"$or": [related, *account_appointments(account_id)["$or"]]}),
             ("refunds", related),
             ("paymentattempts", related),
+            ("videomeetings", {"_id": appointment_ids}),
             ("adminactions", {"$or": [
                 {"admin_id": account_id},
                 {"action": {"$ne": "cancel_appointment"}, "target_id": account_id},

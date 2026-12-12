@@ -12,6 +12,7 @@ MediConnect makes it easier for patients to find doctors and book clinic or onli
 
 - Register and log in securely.
 - Search doctors by specialty, city, consultation mode, fees, and availability.
+- Use the floating Doctor finder to choose a specialty and compare the earliest available appointments.
 - Book clinic or online consultations.
 - Make payments using Razorpay.
 - View and manage appointments.
@@ -34,8 +35,8 @@ MediConnect makes it easier for patients to find doctors and book clinic or onli
 
 ### Guest booking
 
-- Book eligible urgent appointments without creating a full patient account.
-- Verify a mobile number before booking.
+- Sign in with a verified patient account to book eligible urgent visits.
+- Verify the guest's email before booking or managing their visits.
 
 ---
 
@@ -52,7 +53,6 @@ MediConnect makes it easier for patients to find doctors and book clinic or onli
 | Database connection        | PyMongo                  |
 | Payments                   | Razorpay                 |
 | Email                      | SMTP / Resend            |
-| SMS verification           | Twilio                   |
 | AI prescription processing | Google Gemini (optional) |
 | Testing                    | Pytest, Mongomock        |
 | Deployment                 | Docker, Render           |
@@ -88,7 +88,7 @@ flowchart TD
     DB[("MongoDB Atlas")]
 
     RAZORPAY["Razorpay"]
-    MESSAGING["SMTP / Resend / Twilio"]
+    MESSAGING["SMTP / Resend"]
     GEMINI["Google Gemini (Optional)"]
 
     USER --> REACT
@@ -109,7 +109,7 @@ flowchart TD
 2. The React frontend displays the website and handles user interactions.
 3. The frontend sends API requests to FastAPI.
 4. FastAPI processes requests and reads or updates MongoDB.
-5. For enabled features, the backend communicates with services such as Razorpay, Twilio, Resend, and Google Gemini.
+5. For enabled features, the backend communicates with services such as Razorpay, Resend, and Google Gemini.
 
 **Development:** Vite runs on port `5173` and forwards API requests to FastAPI on port `8000`.
 
@@ -166,6 +166,7 @@ erDiagram
 
     GUESTPATIENTS {
         int _id PK
+        string email
         string phone
     }
 
@@ -321,7 +322,6 @@ You can configure the other services in the same file:
 | ------------------ | -------------------------------- |
 | MongoDB variables  | Database connection              |
 | Email variables    | Email verification and recovery  |
-| Twilio variables   | SMS verification                 |
 | Razorpay variables | Payments and refunds             |
 | Gemini variables   | Optional prescription processing |
 
@@ -415,6 +415,8 @@ Open the website in your browser:
 
 The frontend automatically forwards API requests to the backend running on port `8000`.
 
+Select **Open LuMIAQ** in the MediConnect navigation to open the product review and consultancy app at `/lumiaq/`. MediConnect builds and serves it alongside its own frontend. The imported source is in `LuMIAQ/`. [Upstream LuMIAQ repository](https://github.com/harsh001-debug/Product-Recommendation-and-Consultancy-Website)
+
 ### 6. Create local demo accounts (optional)
 
 You can create local administrator and patient accounts, along with fictional demo doctors and appointment slots.
@@ -486,6 +488,14 @@ MediConnect/
 └── README.md
 ```
 
+### Doctor finder
+
+The guided chat uses local rules for General Medicine, Pediatrics, Dermatology, Orthopedics, ENT and Cardiology. Patients can change the suggestion or open the full directory. The assistant is for booking guidance only. Have a qualified clinician review the questions and rules before use with real patients.
+
+The browser keeps the conversation in memory and clears it on restart, page reload or account change. Only scheduling preferences go to the existing directory API. The browser matches specialties locally and orders available doctors by next appointment, then rating, review count, experience and fee for that visit. Opening a profile selects the visit type and date. The patient still chooses a time and completes the normal booking process.
+
+Run `pnpm test` in `frontend` with Node.js 22.6 or newer to check the question flow, specialty matching and ranking.
+
 ### Frontend production build
 
 From the `frontend` directory:
@@ -504,7 +514,6 @@ After building, start FastAPI and open:
 
 `http://localhost:8000`
 
-<<<<<<< HEAD
 Follow the [hosted setup checklist](docs/INTEGRATIONS.md#hosted-preview) for Atlas access, provider credentials, initial administrator setup and deployment checks. Enter production secrets in the Render dashboard.
 
 Do not place production credentials directly inside:
@@ -589,11 +598,11 @@ The repository includes database/seed utilities that can be used to prepare deve
 
 ---
 
-## OTP email or SMS is not received
+## Verification email is missing
 
 Check:
 
-- Email/SMS provider credentials
+- Email provider credentials
 - Recipient contact information
 - Provider delivery logs
 - Environment variables
@@ -734,6 +743,3 @@ The project is suitable for **development, demonstration, testing, and further e
 GitHub: [@harsh001-debug](https://github.com/harsh001-debug)
 
 Repository: [MediConnect](https://github.com/harsh001-debug/MediConnect)
-=======
-FastAPI serves the built frontend from that location when the build exists.
->>>>>>> e5fb3a4ba6fcc9282e9b0dc2245f81b53bde452b

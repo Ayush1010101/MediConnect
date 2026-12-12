@@ -2,7 +2,7 @@
 
 For a clone with `backend/.env` supplied by the project owner, follow the [local setup guide](../README.md#run-a-fresh-clone-locally) and go straight to the [live testing checklist](#live-testing-checklist). The settings below are for configuring or troubleshooting an integration. Restart FastAPI after changing its environment.
 
-## Email and mobile verification
+## Email verification
 
 Generate an `OTP_SECRET` and put it in the backend environment. The backend requires at least 32 bytes.
 
@@ -10,7 +10,7 @@ Generate an `OTP_SECRET` and put it in the backend environment. The backend requ
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Patients and doctors verify their email and mobile number before using protected features. On the verification page, select **Change** to correct an unverified contact. Codes expire after 10 minutes and can be resent after one minute. Password reset uses the verified email on the account. Guest access uses SMS only.
+Patients and doctors verify their email before using protected features. On the verification page, select **Change** to correct the email address. Codes expire after 10 minutes and can be resent after one minute. Password reset uses the verified email on the account. Guest bookings also use email codes.
 
 ### Gmail SMTP for local use
 
@@ -25,18 +25,21 @@ If the request fails with SMTP 535, check that the App Password belongs to the a
 
 Set `OTP_EMAIL_PROVIDER=resend`, `RESEND_API_KEY` and `OTP_EMAIL_FROM`. Use a sender on your verified domain. The Render free plan blocks SMTP ports, so use an HTTPS provider for that deployment. [Resend API](https://resend.com/docs/api-reference/emails/send-email) · [Render free service limits](https://render.com/docs/free#other-limitations)
 
-### Twilio Programmable Messaging
-
-Use the Account SID and Auth Token from the Twilio account that owns the Messaging Service. Put them in `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`, then put the service's `MG…` SID in `TWILIO_MESSAGING_SERVICE_SID`. Add an SMS-capable sender to the service's Sender Pool and enable the destination country. Enter the tester's own mobile number with its country code in MediConnect. [Twilio Messaging Services](https://www.twilio.com/docs/messaging/services) · [India SMS guidelines](https://www.twilio.com/en-us/guidelines/in/sms)
-
-MediConnect sends a custom OTP body. Use an account and sender that permit it. Twilio trial restrictions can require pre-approved recipients and message templates. Check the message status and error code in the Twilio console when the SMS does not arrive. [Twilio trial restrictions](https://www.twilio.com/docs/usage/trials)
-
 ## Checkout, refunds and video visits
 
-- Use a Razorpay Test Mode key and secret as `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Enable automatic capture. To receive `payment.captured` events, configure a public HTTPS webhook at `/api/v1/payments/razorpay/webhook` and set its signing secret as `RAZORPAY_WEBHOOK_SECRET`. [Razorpay integration guidance](https://razorpay.com/security/checklist/)
+- Use a matching Razorpay key and secret (test for development, live for real payments) as `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Enable automatic capture. To receive `payment.captured` events, configure a public HTTPS webhook at `/api/v1/payments/razorpay/webhook` and set its signing secret as `RAZORPAY_WEBHOOK_SECRET`. [Razorpay integration guidance](https://razorpay.com/security/checklist/)
 - A checkout holds its slot for up to 15 minutes. The backend can reconcile captured payments after the browser closes. Guest checkout uses the same payment settings and is available for eligible slots in the next 24 hours.
 - A patient or guest cancellation deducts 0% at least 24 hours ahead, 25% from 2 hours to under 24 hours, and 50% under 2 hours. Doctor and admin cancellations refund the full captured payment. The admin panel lists refunds that require review.
-- Online appointments use Jitsi. The join window starts 15 minutes before the visit and ends 30 minutes after it finishes. Keep the demo room link private.
+- Registered-patient video appointments can use a Google Meet event organized by the assigned doctor. Urgent guest bookings and older Jitsi appointments use the demo room. The appointment page opens its join action 15 minutes before the visit and closes it 30 minutes after it finishes.
+
+### Google Meet for registered video appointments
+
+1. In Google Cloud, enable the Google Calendar API and create a **Web application** OAuth client. Configure your consent screen and register the exact `GOOGLE_CALENDAR_REDIRECT_URI`. For local Vite, use `http://localhost:5173/api/v1/doctor/google-calendar/callback` and open the app at `http://localhost:5173`. For Render, use the deployed HTTPS origin with the same path. If the OAuth app is in Testing, add the doctor’s Google account as a test user. Google’s external Testing refresh tokens expire after seven days when Calendar scopes are requested. [Google OAuth setup](https://developers.google.com/identity/protocols/oauth2/web-server) · [Token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)
+2. Apply MongoDB schema version 11. Set `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET`, `GOOGLE_CALENDAR_REDIRECT_URI`, and `GOOGLE_CALENDAR_TOKEN_KEY` in the backend environment or Render secrets. Generate the token encryption key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and retain it across restarts.
+3. Configure the existing email provider, set `NOTIFICATION_EMAIL_ENABLED=1` and `GOOGLE_MEET_ENABLED=1`, and restart the backend. Keep the Calendar and email settings configured while pending meetings and emails are being processed.
+4. As the doctor, open **My practice → Availability → Connect Google Calendar**, approve Calendar access, and add a video slot. As a verified patient, book the slot and finish test checkout. Confirm both notification panels and both MediConnect emails contain the same Meet link. The patient also receives Google’s Calendar invitation. Join as the patient and as the doctor using the connected organizer account. [Google Meet admission rules](https://support.google.com/meet/answer/9302870)
+
+If Google access is revoked, reconnect the doctor’s original organizer account from **Availability** so waiting Calendar jobs can resume. Check application logs for failed meeting creation or cancellation using the appointment ID. A Meet link already sent by email follows Google’s expiration and admission rules. [Google Meet codes](https://support.google.com/meet/answer/10710509)
 
 ## Doctor registration and notifications
 
@@ -67,11 +70,11 @@ To run the opt-in Gemini check, set `RUN_GEMINI_LIVE_TESTS=1` in the terminal an
 ## Live testing checklist
 
 1. **Atlas and admin.** Open `/api/v1/health` and sign in with the demo admin account. Confirm the doctor directory shows published demo doctors and future slots. Seed demo data if the database is empty.
-2. **Email and SMS OTP.** Register a patient using an inbox and mobile number you control. Request and enter the email code, then request and enter the SMS code. Confirm the dashboard opens. Sign out and use **Forgot password?** with the verified email to exercise the recovery code.
-3. **Doctor application and availability.** Register a test doctor with a separate email, verify both contacts, and review the application in the admin panel if it needs approval. Sign in as the doctor and create clinic and online slots.
+2. **Email OTP.** Register a patient using an inbox you control. Request and enter the email code, then confirm the dashboard opens. Sign out and use **Forgot password?** with the verified email to exercise the recovery code.
+3. **Doctor application and availability.** Register a test doctor with a separate email, verify that email, and review the application in the admin panel if it needs approval. Sign in as the doctor and create clinic and online slots.
 4. **Checkout, cancellations and refunds.** Book a published doctor's slot as the patient and pay using the Razorpay Test Mode checkout. Check confirmation in both dashboards and the Razorpay test orders. Cancel a separate paid future appointment and check the refund status in the app and the Razorpay test dashboard. Test Mode uses simulated payments.
-5. **Guest booking and recovery.** Create a slot within the next 24 hours. Use **Book an urgent appointment**, verify a mobile number and complete test checkout. In a separate browser session, use **Manage a guest booking** and verify the same number again.
-6. **Video, completion and reviews.** Book an online visit close enough to enter its join window. Open the video room as both participants. Complete the appointment as the doctor when eligible, then leave a review as the patient.
+5. **Guest booking and recovery.** Create a slot within the next 24 hours. Use **Book an urgent appointment**, verify an email address and complete test checkout. In a separate browser session, use **Manage a guest booking** and verify the same address again.
+6. **Video, completion and reviews.** Follow the Google Meet setup above and book an online visit close enough to enter its join window. Open the video room as both participants. Complete the appointment as the doctor when eligible, then leave a review as the patient.
 7. **Notification emails and prescriptions.** With notification email enabled, book another visit as a registered patient and attach a fictional prescription during checkout with an eligible doctor. After confirmation, check the bell and recipient's inbox for the booking notice. Verify the transcription and source-photo links when the worker finishes.
 8. **Admin operations.** In the admin panel, check the reporting period, appointments and test transactions. Use a disposable account to test suspension and reactivation and confirm the account can sign in again after reactivation.
 
@@ -79,10 +82,10 @@ To run the opt-in Gemini check, set `RUN_GEMINI_LIVE_TESTS=1` in the terminal an
 
 1. In Render, create a Blueprint from this repository and select the branch containing `render.yaml`. The Dockerfile builds the frontend and serves it with the FastAPI backend from the same URL.
 2. Set `MONGODB_URI` to your hosted Atlas connection string. Give its database user read and write access to the database named by `MONGODB_DB_NAME`, which defaults to `mediconnect`. In Atlas Network Access, allow the outbound IP ranges shown under **Connect → Outbound** for the Render service. The `/api/v1/health` check requires a working database connection and index creation. [Render Atlas setup](https://render.com/docs/connect-to-mongodb-atlas)
-3. Fill in the Resend, Twilio and Razorpay variables prompted by the Blueprint. For an existing service, enter any missing values under **Environment**. Render generates `OTP_SECRET` and selects Resend for email verification. In Razorpay Test Mode, enable automatic capture and register the deployed URL plus `/api/v1/payments/razorpay/webhook` for `payment.captured` events. [Render Blueprint environment variables](https://render.com/docs/blueprint-spec#setting-environment-variables)
+3. Fill in the Resend and Razorpay variables prompted by the Blueprint. For an existing service, enter any missing values under **Environment** and apply the [current MongoDB schema](DATABASE.md#audit-and-setup). Render generates `OTP_SECRET` and selects Resend for email verification. In Razorpay Test Mode, enable automatic capture and register the deployed URL plus `/api/v1/payments/razorpay/webhook` for `payment.captured` events. [Render Blueprint environment variables](https://render.com/docs/blueprint-spec#setting-environment-variables)
 4. For a fresh database, run `python seed.py` from `backend/` with the hosted database connection and `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` set locally. This creates the first administrator. Use a separate database for local development and enable demo seeding only if the hosted preview needs fictional accounts and slots.
 5. After deployment, open `/` and confirm `/api/v1/health` returns `{"status":"ok"}`. Run the applicable checks above to verify the configured providers.
 
 Set `NOTIFICATION_EMAIL_ENABLED=1` in Render if you want email copies of in-app notices. To enable prescription uploads with Gemini, apply the [MongoDB schema](DATABASE.md#audit-and-setup) and set `GEMINI_API_KEY`, `PRESCRIPTIONS_ENABLED=1`, `PRESCRIPTION_DOCTOR_IDS`, `PRESCRIPTION_RETENTION_DAYS` and `PRESCRIPTION_AUDIT_RETENTION_DAYS` on the service. The doctor IDs must refer to eligible published doctors in the hosted database.
 
-Render's free service sleeps after 15 minutes without inbound traffic. Payment reconciliation, prescription processing and notification email workers pause while the service sleeps. [Render free service limits](https://render.com/docs/free)
+Render's free service sleeps after 15 minutes without inbound traffic. Payment reconciliation, prescription processing, Google Meet creation and notification email workers pause while the service sleeps. [Render free service limits](https://render.com/docs/free)

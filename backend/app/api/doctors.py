@@ -5,13 +5,13 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pymongo.errors import DuplicateKeyError, OperationFailure
 
-from .. import prescriptions
+from .. import google_calendar, prescriptions, video_meetings
 from ..db import MongoStore, as_utc, get_store, utcnow
 from ..holds import expire_doctor_holds, expire_hold
-from ..models import Appointment, DoctorProfile, Review, Slot, User
+from ..models import Appointment, DoctorProfile, GoogleCalendarConnection, Review, Slot, User
 from ..schemas import DoctorUpdate, SlotInput
 from ..security import require_role
-from .common import doctor_dict, slot_dict, visible_doctor_user
+from .common import doctor_dict, doctor_is_visible, review_summaries, slot_dict, visible_doctor_user
 
 router = APIRouter(tags=["doctors and slots"])
 INDIA_TIME = timezone(timedelta(hours=5, minutes=30))
@@ -21,27 +21,35 @@ INDIA_TIME = timezone(timedelta(hours=5, minutes=30))
 def list_doctors(specialty: str = "", city: str = "", max_fee: int | None = Query(default=None, ge=1),
                  available_on: date | None = None, mode: Literal["clinic", "online"] | None = None,
                  db: MongoStore = Depends(get_store)):
-    profiles = db.find(DoctorProfile, {"verification_status": "published"})
     specialty, city = specialty.strip().casefold(), city.strip().casefold()
     now = utcnow()
     start_range = {"$gt": now}
     if available_on:
         if available_on < now.astimezone(INDIA_TIME).date():
             return []
+        if available_on == date.max:
+            raise HTTPException(422, "Choose an earlier appointment date")
         start = as_utc(datetime.combine(available_on, time.min, INDIA_TIME))
         start_range.update({"$gte": start, "$lt": start + timedelta(days=1)})
-    candidates = []
+    profiles = db.find(DoctorProfile, {"verification_status": "published"})
+    uses_meet = google_calendar.enabled()
+    connected_doctors = set()
+    if uses_meet and video_meetings.bookable():
+        connected_doctors = {connection.doctor_id for connection in db.find(GoogleCalendarConnection, {
+            "_id": {"$in": [profile.user_id for profile in profiles]}, "status": "connected"})}
+    matching = []
     for profile in profiles:
         if specialty not in profile.specialty.casefold() or city not in profile.city.casefold():
             continue
-        user = visible_doctor_user(db, profile)
-        if not user:
-            continue
         fees = {"clinic": profile.clinic_fee_paise, "online": profile.online_fee_paise}
         modes = [kind for kind, fee in fees.items()
-                 if (mode is None or mode == kind) and (max_fee is None or fee <= max_fee * 100)]
+                 if (mode is None or mode == kind) and (max_fee is None or fee <= max_fee * 100)
+                 and (kind == "clinic" or not uses_meet or profile.user_id in connected_doctors)]
         if modes:
-            candidates.append((profile, user, modes))
+            matching.append((profile, modes))
+    users = {user.id: user for user in db.find(User, {"_id": {"$in": [profile.user_id for profile, _ in matching]}})}
+    candidates = [(profile, users[profile.user_id], modes) for profile, modes in matching
+                  if profile.user_id in users and doctor_is_visible(profile, users[profile.user_id])]
     if not candidates:
         return []
 
@@ -59,6 +67,7 @@ def list_doctors(specialty: str = "", city: str = "", max_fee: int | None = Quer
         next_starts[key["doctor_id"]][key["mode"]] = as_utc(row["start_at"])
 
     items = []
+    ratings = review_summaries(db, [profile.user_id for profile, _, _ in candidates])
     for profile, user, modes in candidates:
         starts = next_starts[profile.user_id]
         scheduled_modes = [kind for kind in modes if kind in starts]
@@ -66,7 +75,7 @@ def list_doctors(specialty: str = "", city: str = "", max_fee: int | None = Quer
             continue
         next_mode = min(scheduled_modes, key=starts.__getitem__, default=None)
         next_slot = {"mode": next_mode, "start_at": starts[next_mode]} if next_mode else None
-        items.append({**doctor_dict(db, profile, user),
+        items.append({**doctor_dict(db, profile, user, review_summary=ratings.get(profile.user_id, (None, 0))),
                       "matching_modes": scheduled_modes if mode or available_on else modes,
                       "next_available_slot": next_slot})
     return items
@@ -79,7 +88,8 @@ def doctor_detail(doctor_id: int, db: MongoStore = Depends(get_store)):
     if not user:
         raise HTTPException(404, "Doctor not found")
     reviews = db.find(Review, {"doctor_id": doctor_id}, sort=[("created_at", -1)])
-    result = doctor_dict(db, profile, user)
+    average = round(sum(item.rating for item in reviews) / len(reviews), 1) if reviews else None
+    result = doctor_dict(db, profile, user, review_summary=(average, len(reviews)))
     result["registration_date"] = profile.registration_date
     result["prescription_consent"] = prescriptions.upload_consent(profile, prescriptions.settings())
     result["reviews"] = [{"id": item.id, "rating": item.rating, "comment": item.comment, "created_at": item.created_at} for item in reviews]
@@ -92,15 +102,19 @@ def public_slots(doctor_id: int, db: MongoStore = Depends(get_store)):
     if not profile or profile.verification_status != "published" or not visible_doctor_user(db, profile):
         raise HTTPException(404, "Doctor not found")
     expire_doctor_holds(db, doctor_id)
-    slots = db.find(Slot, {"doctor_id": doctor_id, "status": "available", "start_at": {"$gt": utcnow()}},
-                    sort=[("start_at", 1)])
+    match = {"doctor_id": doctor_id, "status": "available", "start_at": {"$gt": utcnow()}}
+    if google_calendar.enabled() and not (video_meetings.bookable() and google_calendar.connected(db, doctor_id)):
+        match["mode"] = "clinic"
+    slots = db.find(Slot, match, sort=[("start_at", 1)])
     return [slot_dict(slot) for slot in slots]
 
 
 @router.get("/doctor/profile")
 def own_profile(user: User = Depends(require_role("doctor")), db: MongoStore = Depends(get_store)):
     profile = db.get(DoctorProfile, user.id)
-    result = doctor_dict(db, profile)
+    if not profile:
+        raise HTTPException(404, "Practice profile not found")
+    result = doctor_dict(db, profile, user)
     result["registration_date"] = profile.registration_date
     result["review_note"] = profile.review_note
     return result
@@ -113,14 +127,20 @@ def update_profile(data: DoctorUpdate, user: User = Depends(require_role("doctor
     updates["clinic_fee_paise"] = data.clinic_fee_rupees * 100
     updates["online_fee_paise"] = data.online_fee_rupees * 100
     profile = db.update(DoctorProfile, {"_id": user.id}, updates)
-    return doctor_dict(db, profile)
+    if not profile:
+        raise HTTPException(404, "Practice profile not found")
+    return doctor_dict(db, profile, user)
 
 
 @router.get("/doctor/slots")
 def own_slots(user: User = Depends(require_role("doctor")), db: MongoStore = Depends(get_store)):
     expire_doctor_holds(db, user.id)
     slots = db.find(Slot, {"doctor_id": user.id}, sort=[("start_at", -1)])
-    return [slot_dict(slot) for slot in slots]
+    now = utcnow()
+    removable = {slot.id for slot in slots if slot.status == "available" and as_utc(slot.start_at) > now}
+    history = db.database.appointments.distinct("slot_id", {"slot_id": {"$in": list(removable)}}) if removable else []
+    removable.difference_update(history)
+    return [{**slot_dict(slot), "can_remove": slot.id in removable} for slot in slots]
 
 
 @router.post("/doctor/slots", status_code=201)

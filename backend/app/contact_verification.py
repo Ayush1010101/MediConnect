@@ -13,13 +13,13 @@ from fastapi import HTTPException
 
 from .db import MongoStore, as_utc, utcnow
 from .models import ContactCode, User
-from .schemas import ContactChannel, normalize_mobile
 from .security import limit_requests
 
 CODE_LIFETIME = timedelta(minutes=10)
 RESEND_INTERVAL = timedelta(minutes=1)
 MAX_ATTEMPTS = 5
 VERIFICATION_EMAIL_SUBJECT = "Your MediConnect verification code"
+FAILED_DELIVERY_STATUSES = ("failed", "undelivered", "canceled")
 log = logging.getLogger(__name__)
 
 
@@ -34,21 +34,24 @@ def _digest(secret: bytes, value: str) -> str:
     return hmac.new(secret, value.encode(), hashlib.sha256).hexdigest()
 
 
-def _code_digest(secret: bytes, user: User, channel: ContactChannel, nonce: str, code: str) -> str:
-    return _digest(secret, f"otp:{user.id}:{channel}:{getattr(user, channel)}:{nonce}:{code}")
+def _code_digest(secret: bytes, user: User, nonce: str, code: str) -> str:
+    return _digest(secret, f"otp:{user.id}:email:{user.email}:{nonce}:{code}")
 
 
-def _check_delivery_response(response: httpx.Response, reference_key: str, *,
-                             accepted_statuses: tuple[str, ...] | None = None) -> None:
-    response.raise_for_status()
+def _delivery_payload(response: httpx.Response) -> dict:
     try:
         payload = response.json()
     except ValueError:
-        payload = None
-    if not isinstance(payload, dict) or not isinstance(payload.get(reference_key), str) or not payload[reference_key].strip():
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _check_delivery_response(response: httpx.Response) -> None:
+    response.raise_for_status()
+    payload = _delivery_payload(response)
+    if not isinstance(payload.get("id"), str) or not payload["id"].strip():
         raise HTTPException(503, "The delivery provider could not accept the code")
-    status = payload.get("status")
-    if status in ("failed", "undelivered", "canceled") or (accepted_statuses is not None and status not in accepted_statuses):
+    if payload.get("status") in FAILED_DELIVERY_STATUSES:
         raise HTTPException(503, "The delivery provider could not accept the code")
 
 
@@ -111,100 +114,76 @@ def deliver_email(destination: str, subject: str, message: str, *, idempotency_k
         response = httpx.post("https://api.resend.com/emails", headers=headers,
                               json={"from": os.environ["OTP_EMAIL_FROM"].strip(), "to": [destination],
                                     "subject": subject, "text": message}, timeout=8)
-        _check_delivery_response(response, "id")
+        _check_delivery_response(response)
         return
     raise HTTPException(503, "Email delivery provider is not configured.")
 
 
-def deliver_code(channel: ContactChannel, destination: str, code: str) -> None:
+def deliver_code(destination: str, code: str) -> None:
     message = f"Your MediConnect verification code is {code}. It expires in 10 minutes. Do not share this code."
-    if channel == "email":
-        deliver_email(destination, VERIFICATION_EMAIL_SUBJECT, message)
-        return
-    sid = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
-    token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
-    service = os.getenv("TWILIO_MESSAGING_SERVICE_SID", "").strip()
-    if not (sid and token and service):
-        raise HTTPException(503, "SMS delivery is unavailable. Try again later.")
-    response = httpx.post(
-        f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
-        auth=(sid, token),
-        data={"MessagingServiceSid": service, "To": destination, "Body": message,
-              "ValidityPeriod": int(CODE_LIFETIME.total_seconds())},
-        timeout=8,
-    )
-    _check_delivery_response(response, "sid", accepted_statuses=("accepted", "queued", "sending", "sent", "delivered"))
+    deliver_email(destination, VERIFICATION_EMAIL_SUBJECT, message)
 
 
-def contact_status(user: User, channel: ContactChannel) -> dict:
-    verified = getattr(user, f"{channel}_verified_at") is not None
-    challenge: ContactCode | None = getattr(user, f"{channel}_code")
+def contact_status(user: User) -> dict:
+    challenge = user.email_code
     now = utcnow()
     active = challenge and challenge["attempts"] < MAX_ATTEMPTS and as_utc(challenge["expires_at"]) > now
-    return {"verified": verified,
+    return {"verified": user.email_verified_at is not None,
             "expires_at": as_utc(challenge["expires_at"]) if active else None,
             "resend_at": as_utc(challenge["sent_at"]) + RESEND_INTERVAL if challenge else None}
 
 
-def send_code(db: MongoStore, user: User, channel: ContactChannel, source: str) -> User:
-    field = f"{channel}_code"
-    verified_field = f"{channel}_verified_at"
-    if getattr(user, verified_field):
+def send_code(db: MongoStore, user: User, source: str) -> User:
+    if user.email_verified_at:
         return user
-    contact = getattr(user, channel)
-    try:
-        destination = normalize_mobile(contact) if channel == "phone" else contact
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from None
     secret = _secret()
     now = utcnow()
-    previous: ContactCode | None = getattr(user, field)
+    previous = user.email_code
     if previous and as_utc(previous["sent_at"]) + RESEND_INTERVAL > now:
         raise HTTPException(429, "Wait one minute before requesting another code.")
     limit_requests(db, "otp-source", _digest(secret, source), limit=30, seconds=3600)
-    limit_requests(db, f"otp-account-{channel}", str(user.id), limit=5, seconds=3600)
-    limit_requests(db, f"otp-recipient-{channel}", _digest(secret, destination.casefold()), limit=5, seconds=3600)
+    limit_requests(db, "otp-account-email", str(user.id), limit=5, seconds=3600)
+    limit_requests(db, "otp-recipient-email", _digest(secret, user.email.casefold()), limit=5, seconds=3600)
     code = f"{secrets.randbelow(1_000_000):06d}"
     nonce = secrets.token_hex(16)
-    challenge: ContactCode = {"nonce": nonce, "digest": _code_digest(secret, user, channel, nonce, code),
+    challenge: ContactCode = {"nonce": nonce, "digest": _code_digest(secret, user, nonce, code),
                               "attempts": 0, "sent_at": now, "expires_at": now + CODE_LIFETIME}
-    previous_version = {f"{field}.nonce": previous["nonce"]} if previous else {field: None}
-    updated = db.update(User, {"_id": user.id, channel: contact, verified_field: None, **previous_version},
-                        {field: challenge})
+    previous_version = {"email_code.nonce": previous["nonce"]} if previous else {"email_code": None}
+    updated = db.update(User, {"_id": user.id, "email": user.email, "email_verified_at": None, **previous_version},
+                        {"email_code": challenge})
     if not updated:
         raise HTTPException(409, "Verification has changed. Refresh the page and try again.")
     try:
-        deliver_code(channel, destination, code)
+        deliver_code(user.email, code)
     except (httpx.HTTPError, HTTPException) as exc:
-        db.update(User, {"_id": user.id, f"{field}.nonce": nonce}, {field: None})
+        db.update(User, {"_id": user.id, "email_code.nonce": nonce}, {"email_code": None})
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-        log.warning("Contact delivery failed for channel %s (%s, HTTP %s)", channel, type(exc).__name__, status)
-        raise HTTPException(503, "Could not send the code. Check your contact details and try again.") from None
+        log.warning("Verification email delivery failed (%s, HTTP %s)", type(exc).__name__, status)
+        raise HTTPException(503, "Could not send the code. Check your email address and try again.") from None
     return updated
 
 
-def check_code(db: MongoStore, user: User, channel: ContactChannel, code: str) -> User:
-    verified_field = f"{channel}_verified_at"
-    if getattr(user, verified_field):
+def check_code(db: MongoStore, user: User, code: str) -> User:
+    if user.email_verified_at:
         return user
-    field = f"{channel}_code"
-    challenge: ContactCode | None = getattr(user, field)
+    challenge = user.email_code
     if not challenge or as_utc(challenge["expires_at"]) <= utcnow():
         raise HTTPException(400, "This code has expired. Request a new code.")
     secret = _secret()
     nonce = challenge["nonce"]
-    active = {"_id": user.id, channel: getattr(user, channel), verified_field: None,
-              f"{field}.nonce": nonce, f"{field}.expires_at": {"$gt": utcnow()}}
-    attempt = db.update(User, {**active, f"{field}.attempts": {"$lt": MAX_ATTEMPTS}}, {},
-                        increments={f"{field}.attempts": 1})
+    active = {"_id": user.id, "email": user.email, "email_verified_at": None,
+              "email_code.nonce": nonce, "email_code.expires_at": {"$gt": utcnow()}}
+    attempt = db.update(User, {**active, "email_code.attempts": {"$lt": MAX_ATTEMPTS}}, {},
+                        increments={"email_code.attempts": 1})
     if not attempt:
         raise HTTPException(429, "This code is no longer usable. Request a new code.")
-    if not hmac.compare_digest(_code_digest(secret, user, channel, nonce, code), challenge["digest"]):
-        if getattr(attempt, field)["attempts"] >= MAX_ATTEMPTS:
+    if not hmac.compare_digest(_code_digest(secret, user, nonce, code), challenge["digest"]):
+        if attempt.email_code["attempts"] >= MAX_ATTEMPTS:
             raise HTTPException(429, "Too many incorrect codes. Request a new code.")
         raise HTTPException(400, "That code is incorrect. Check the message and try again.")
-    confirmed = db.update(User, {**active, f"{field}.expires_at": {"$gt": utcnow()}},
-                          {verified_field: utcnow(), field: None})
+    now = utcnow()
+    confirmed = db.update(User, {**active, "email_code.expires_at": {"$gt": now}},
+                          {"email_verified_at": now, "email_code": None})
     if not confirmed:
         raise HTTPException(409, "Verification has changed. Refresh the page and try again.")
     return confirmed

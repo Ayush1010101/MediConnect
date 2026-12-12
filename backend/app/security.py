@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from pymongo.errors import DuplicateKeyError
+from zxcvbn import zxcvbn
 
 from .db import MongoStore, as_utc, get_store, utcnow
 from .models import AuthRateLimit, LoginSession, User
@@ -16,6 +17,13 @@ VERIFICATION_COOKIE = "mediconnect_verification"
 VERIFICATION_PATH = "/api/v1/auth"
 SESSION_LIFETIME = timedelta(days=7)
 VERIFICATION_LIFETIME = timedelta(hours=1)
+
+
+def require_strong_password(password: str) -> None:
+    # Bound the strength estimator's work. The full password is still used for hashing.
+    sample = password.strip()[:72]
+    if not sample or zxcvbn(sample)["guesses"] < 10_000_000:
+        raise HTTPException(422, "This password is easy to guess. Try a longer passphrase with unrelated words.")
 
 
 def hash_password(password: str) -> str:
@@ -48,7 +56,7 @@ def session_key(token: str, *, verification_only: bool) -> str:
     return token_hash(f"contact-verification:{token}" if verification_only else token)
 
 
-def issue_session(response: Response, db: MongoStore, user: User, *, verification_only: bool = False) -> None:
+def create_session(db: MongoStore, user: User, *, verification_only: bool = False) -> str:
     token = secrets.token_urlsafe(32)
     lifetime = VERIFICATION_LIFETIME if verification_only else SESSION_LIFETIME
 
@@ -62,9 +70,19 @@ def issue_session(response: Response, db: MongoStore, user: User, *, verificatio
                                generation=user.session_generation))
 
     db.run_transaction(create)
+    return token
+
+
+def set_session_cookie(response: Response, token: str, *, verification_only: bool = False) -> None:
+    lifetime = VERIFICATION_LIFETIME if verification_only else SESSION_LIFETIME
     response.set_cookie(VERIFICATION_COOKIE if verification_only else COOKIE_NAME, token,
                         httponly=True, secure=os.getenv("APP_ENV") == "production", samesite="lax",
                         max_age=int(lifetime.total_seconds()), path=VERIFICATION_PATH if verification_only else "/")
+
+
+def issue_session(response: Response, db: MongoStore, user: User, *, verification_only: bool = False) -> None:
+    token = create_session(db, user, verification_only=verification_only)
+    set_session_cookie(response, token, verification_only=verification_only)
 
 
 def clear_session(request: Request, response: Response, db: MongoStore, *, verification_only: bool) -> None:
@@ -86,15 +104,15 @@ def load_session_user(request: Request, db: MongoStore, *, verification_only: bo
             or contact_verification_required(user) != verification_only):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, message)
     if not verification_only and user.role in {"patient", "doctor"}:
-        # Older versions issued sign-in cookies before the last contact was verified.
+        # Reject sign-in cookies issued before the email was verified.
         issued_at = as_utc(login.expires_at) - SESSION_LIFETIME
-        if issued_at < max(as_utc(user.email_verified_at), as_utc(user.phone_verified_at)):
+        if issued_at < as_utc(user.email_verified_at):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, message)
     return user
 
 
 def contact_verification_required(user: User) -> bool:
-    return user.role in {"patient", "doctor"} and not (user.email_verified_at and user.phone_verified_at)
+    return user.role in {"patient", "doctor"} and user.email_verified_at is None
 
 
 def current_user(request: Request, db: MongoStore = Depends(get_store)) -> User:

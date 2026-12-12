@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, ChevronDown, Clock3, Hospital, MapPin, Search, SlidersHorizontal, Star, Stethoscope, Video } from 'lucide-react'
-import { api, dateOnly, dateTime, doctorDisplayName, rupees } from './api'
-import type { Doctor, Slot, VisitMode } from './api'
+import { api, dateOnly, dateTime, doctorDisplayName, indiaDate, rupees } from './api'
+import type { DirectoryDoctor } from './doctorRanking'
 import { Avatar, EmptyState, LoadingPreview, Skeleton } from './ui'
 import { ErrorBox, Field } from './Account'
 
@@ -13,19 +13,20 @@ export function Rating({ rating, count }: { rating: number | null; count: number
     <span className="muted">({count} {count === 1 ? 'review' : 'reviews'})</span></span>
 }
 
-type DirectoryDoctor = Doctor & { matching_modes: VisitMode[]; next_available_slot: Pick<Slot, 'mode' | 'start_at'> | null }
-
-function DoctorCard({ doctor, directoryQuery = '' }: { doctor: DirectoryDoctor; directoryQuery?: string }) {
+export function DoctorCard({ doctor, directoryQuery = '', rank, onSelect }: {
+  doctor: DirectoryDoctor; directoryQuery?: string; rank?: number; onSelect?: () => void
+}) {
   const options = new URLSearchParams()
-  const date = new URLSearchParams(directoryQuery).get('available_on')
-  const mode = doctor.matching_modes.length === 1 ? doctor.matching_modes[0] : null
   const nextSlot = doctor.next_available_slot
+  const date = rank && nextSlot ? indiaDate(nextSlot.start_at) : new URLSearchParams(directoryQuery).get('available_on')
+  const mode = rank && nextSlot ? nextSlot.mode : doctor.matching_modes.length === 1 ? doctor.matching_modes[0] : null
   if (mode) options.set('mode', mode)
   if (date) options.set('available_on', date)
   const fee = mode === 'online' ? doctor.online_fee_rupees : mode === 'clinic' ? doctor.clinic_fee_rupees
     : Math.min(doctor.clinic_fee_rupees, doctor.online_fee_rupees)
   const name = doctorDisplayName(doctor.full_name)
   return <article className="doctor-card">
+    {rank && <div className="guide-rank">#{rank}{rank === 1 && ' · Earliest available'}</div>}
     <div className="doctor-card-top">
       <Avatar name={name} />
       <div><h3>{name}</h3><p className="doctor-specialty">{doctor.specialty}</p></div>
@@ -40,8 +41,9 @@ function DoctorCard({ doctor, directoryQuery = '' }: { doctor: DirectoryDoctor; 
       <span className="doctor-price">{mode ? '' : 'From '}{rupees(fee * 100)}</span>
     </div>
     <Link to={{ pathname: `/doctors/${doctor.id}`, search: options.toString() }}
-      state={{ directoryQuery }} className="card-link" aria-label={`View profile for ${name}`}>
-      View profile <ArrowRight size={16} aria-hidden="true" />
+      state={{ directoryQuery }} className="card-link" onClick={onSelect}
+      aria-label={rank ? `View profile & book with ${name}` : `View profile for ${name}`}>
+      {rank ? 'View profile & book' : 'View profile'} <ArrowRight size={16} aria-hidden="true" />
     </Link>
   </article>
 }
@@ -71,6 +73,12 @@ function searchParams(form: HTMLFormElement) {
   return params
 }
 
+const visitOptions = [
+  { to: '/doctors?mode=clinic', icon: Hospital, title: 'Clinic visit', description: 'Find doctors by city', style: 'clinic' },
+  { to: '/doctors?mode=online', icon: Video, title: 'Video consultation', description: 'Speak with a doctor from home', style: 'video' },
+  { to: '/urgent', icon: Clock3, title: 'Urgent appointment', description: 'See times in the next 24 hours', style: 'urgent' },
+]
+
 export function Home() {
   const navigate = useNavigate()
   const [doctors, setDoctors] = useState<DirectoryDoctor[] | null>(null)
@@ -92,26 +100,34 @@ export function Home() {
   }
 
   return <>
-    <section className="directory-hero">
-      <div className="shell directory-hero-grid">
+    <section className="directory-hero shell" aria-labelledby="home-title">
+      <div className="directory-hero-inner">
         <div className="directory-copy">
-          <h1>Find a doctor.<br />Book a visit.</h1>
+          <h1 id="home-title">Find a doctor.<br /><span>Book a visit.</span></h1>
           <p>Compare doctors, fees and available times for a clinic visit or video consultation.</p>
           <form className="directory-search" onSubmit={search} role="search" aria-label="Find a doctor">
-            <Field label="Specialty" name="specialty" placeholder="e.g. Dermatology" type="search" />
-            <Field label="City" name="city" placeholder="e.g. Kolkata" type="search" />
-            <button className="button"><Search size={18} aria-hidden="true" /> Search</button>
+            <label><Stethoscope size={18} aria-hidden="true" /><span>Specialty</span>
+              <input name="specialty" placeholder="Dermatology" type="search" />
+            </label>
+            <label><MapPin size={18} aria-hidden="true" /><span>City</span>
+              <input name="city" placeholder="Kolkata" type="search" />
+            </label>
+            <button className="button" type="submit"><Search size={17} aria-hidden="true" /> Search doctors</button>
           </form>
         </div>
-        <section className="visit-options" aria-labelledby="visit-options-title">
-          <h2 id="visit-options-title">Choose a visit</h2>
-          <Link to="/doctors?mode=clinic"><Hospital size={22} aria-hidden="true" /><span><strong>Clinic visit</strong><small>See doctors by city</small></span><ArrowRight size={18} aria-hidden="true" /></Link>
-          <Link to="/doctors?mode=online"><Video size={22} aria-hidden="true" /><span><strong>Video consultation</strong><small>See doctors who consult online</small></span><ArrowRight size={18} aria-hidden="true" /></Link>
-          <Link to="/urgent"><Clock3 size={22} aria-hidden="true" /><span><strong>Urgent appointment</strong><small>See times in the next 24 hours</small></span><ArrowRight size={18} aria-hidden="true" /></Link>
-        </section>
+        <div className="directory-portrait" aria-hidden="true">
+          <img src="/clinic-hero.webp" alt="" width="1000" height="1250" fetchPriority="high" />
+        </div>
       </div>
     </section>
-    <section className="section shell" aria-labelledby="browse-doctors-title">
+    <nav className="visit-options shell" aria-label="Visit options">
+      {visitOptions.map(({ to, icon: Icon, title, description, style }) => <Link key={to} to={to} className={`visit-option visit-option-${style}`}>
+        <span className="visit-option-icon"><Icon size={22} aria-hidden="true" /></span>
+        <span><strong>{title}</strong><small>{description}</small></span>
+        <ArrowRight size={18} aria-hidden="true" />
+      </Link>)}
+    </nav>
+    <section className="section shell home-doctors" aria-labelledby="browse-doctors-title">
       <div className="section-heading row"><h2 id="browse-doctors-title">Browse doctors</h2>
         <Link className="outline-button small" to="/doctors">View directory <ArrowRight size={17} aria-hidden="true" /></Link>
       </div>

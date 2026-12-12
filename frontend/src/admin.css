@@ -17,9 +17,10 @@
 }
 
 .admin-sidebar {
-  border-radius: 15px;
-  background: var(--dark-green);
+  border-radius: var(--radius);
+  background: var(--dark-gradient);
   color: #f3faf6;
+  box-shadow: var(--panel-shadow);
   padding: 17px 11px 12px;
   position: sticky;
   top: 16px;
@@ -112,9 +113,10 @@
 .admin-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .admin-metric, .admin-chart-card, .admin-list-panel, .admin-refund-summary {
   min-width: 0;
-  background: #fff;
+  background: var(--panel);
   border: 1px solid var(--admin-line);
-  border-radius: 13px;
+  border-radius: var(--radius);
+  box-shadow: var(--panel-shadow);
 }
 .admin-metric { padding: 15px 16px 14px; }
 .admin-metric > div {
@@ -241,8 +243,11 @@
 .admin-dialog p { margin: 0 0 13px; color: #4a675e; }
 .admin-dialog-form { display: grid; gap: 12px; }
 .admin-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
-.admin-dialog .admin-danger { background: #9b3938; border-color: #9b3938; }
-.admin-dialog .admin-danger:hover { background: #80302f; }
+.admin-dialog .admin-danger:not(:disabled) { background: #9b3938; border-color: #9b3938; }
+.admin-dialog .admin-danger:hover:not(:disabled) { background: #80302f; }
+.admin-delete-email { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.admin-delete-email strong { min-width: 0; overflow-wrap: anywhere; }
+.admin-delete-feedback { font-size: .85rem; }
 .admin-form-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .admin-slot-search { margin-bottom: 13px; }
 .admin-slot-search label { flex: 1; }

@@ -5,7 +5,7 @@ import { ArrowRight, BadgeCheck, CalendarDays, Check, Hospital, ShieldAlert, Vid
 import { ErrorBox, Field, useAuth } from './Account'
 import { AppointmentCard } from './Appointments'
 import { api, dateTime, doctorDisplayName, indiaDate, post } from './api'
-import type { Appointment, Doctor, Slot } from './api'
+import type { Appointment, Doctor, GoogleCalendarConnection, Slot } from './api'
 import { ActionButton, AppointmentLoading, Avatar, EmptyState, Loading, LoadingPreview, Skeleton } from './ui'
 
 function DashboardLayout({ title, subtitle, action, children }: { title: string; subtitle: string; action?: ReactNode; children: ReactNode }) {
@@ -19,7 +19,7 @@ function DashboardLayout({ title, subtitle, action, children }: { title: string;
   </div>
 }
 
-function useAppointments() {
+function useAppointments(endpoint = '/appointments') {
   const [items, setItems] = useState<Appointment[] | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -28,7 +28,7 @@ function useAppointments() {
     const controller = new AbortController()
     setLoading(true)
     setError('')
-    api<Appointment[]>('/appointments', { signal: controller.signal }).then(rows => {
+    api<Appointment[]>(endpoint, { signal: controller.signal }).then(rows => {
       if (!controller.signal.aborted) setItems(rows)
     }).catch(err => {
       if (!controller.signal.aborted) setError(err.message)
@@ -36,7 +36,13 @@ function useAppointments() {
       if (!controller.signal.aborted) setLoading(false)
     })
     return () => controller.abort()
-  }, [revision])
+  }, [endpoint, revision])
+  const preparingMeeting = items?.some(item => item.meeting_status === 'preparing')
+  useEffect(() => {
+    if (!preparingMeeting || loading || error) return
+    const timeout = window.setTimeout(() => setRevision(value => value + 1), 15_000)
+    return () => window.clearTimeout(timeout)
+  }, [preparingMeeting, loading, error])
   return { items, error, loading, refresh: () => setRevision(value => value + 1) }
 }
 
@@ -72,7 +78,8 @@ export function PatientDashboard() {
   </div>
 
   return <DashboardLayout title="My appointments" subtitle={`Signed in as ${user?.full_name ?? ''}`} action={findDoctor}>
-    {params.has('booked') && <p className="success-box" role="status"><Check size={17} /> Appointment confirmed.</p>}
+    {params.has('booked') && items?.some(item => String(item.id) === appointmentId && item.status === 'confirmed') &&
+      <p className="success-box" role="status"><Check size={17} /> Appointment confirmed.</p>}
     {error && <><ErrorBox message={error} /><button className="outline-button small" onClick={refresh}>Try again</button></>}
     {(items || loading) && <>
       <section className="dashboard-section" aria-labelledby="active-appointments-title">
@@ -90,18 +97,74 @@ export function PatientDashboard() {
   </DashboardLayout>
 }
 
+function GoogleCalendarSetup({ result }: { result: string | null }) {
+  const [connection, setConnection] = useState<GoogleCalendarConnection | null>(null)
+  const [error, setError] = useState('')
+  const [revision, setRevision] = useState(0)
+  const [action, setAction] = useState<'connect' | 'disconnect' | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    api<GoogleCalendarConnection>('/doctor/google-calendar', { signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) setConnection(value) })
+      .catch(err => { if (!controller.signal.aborted) setError(err.message) })
+    return () => controller.abort()
+  }, [revision])
+
+  async function update(next: 'connect' | 'disconnect') {
+    setError('')
+    setAction(next)
+    try {
+      if (next === 'connect') {
+        const response = await post<{ authorization_url: string }>('/doctor/google-calendar/connect')
+        window.location.assign(response.authorization_url)
+      } else {
+        await api('/doctor/google-calendar', { method: 'DELETE' })
+        setConnection({ status: 'disconnected', email: null, booking_available: connection?.booking_available })
+      }
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setAction(null)
+    }
+  }
+
+  if (connection?.status === 'disabled' || (!connection && !error)) return null
+  const connected = connection?.status === 'connected'
+  const reconnect = connection?.status === 'reconnect'
+  return <section className="content-card">
+    <h2>Google Calendar</h2>
+    {result === 'failed' && !connected && <ErrorBox message="Google Calendar could not be connected. Try again with a Google account that supports Meet." />}
+    {result === 'denied' && !connected && <p>Google Calendar permission was declined.</p>}
+    {error && <ErrorBox message={error} />}
+    {!connection ? <button className="outline-button small" onClick={() => { setError(''); setRevision(value => value + 1) }}>Reload Google Calendar status</button>
+      : connection.status === 'unavailable' ? <p>Google Calendar setup is currently unavailable.</p>
+      : <>
+        <p>{connected ? `Connected as ${connection.email}.` : reconnect
+          ? 'Reconnect Google Calendar to accept new registered video bookings.'
+          : 'Connect a Google account to host registered video appointments with Google Meet.'}</p>
+        {connection.booking_available === false && <p>Registered video bookings are currently unavailable.</p>}
+        <div className="inline-actions">
+          {!connected && <ActionButton className="outline-button small" pending={action === 'connect'} disabled={action !== null}
+            pendingLabel="Opening Google…" onClick={() => void update('connect')}>{reconnect ? 'Reconnect Google Calendar' : 'Connect Google Calendar'}</ActionButton>}
+          {(connected || reconnect) && <ActionButton className="text-button" pending={action === 'disconnect'} disabled={action !== null}
+            pendingLabel="Disconnecting…" onClick={() => void update('disconnect')}>Disconnect</ActionButton>}
+        </div>
+      </>}
+  </section>
+}
+
 export function DoctorDashboard() {
   const { user } = useAuth()
   const [params, setParams] = useSearchParams()
   const [profile, setProfile] = useState<Doctor | null>(null)
-  const [slots, setSlots] = useState<Slot[] | null>(null)
+  const [slots, setSlots] = useState<(Slot & { can_remove: boolean })[] | null>(null)
   const [profileError, setProfileError] = useState('')
   const [slotError, setSlotError] = useState('')
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState<'add' | 'save' | number | null>(null)
   const [profileRevision, setProfileRevision] = useState(0)
-  const { items, error: appointmentError, loading: appointmentsLoading, refresh: refreshAppointments } = useAppointments()
+  const { items, error: appointmentError, loading: appointmentsLoading, refresh: refreshAppointments } = useAppointments('/doctor/appointments')
   const appointmentId = params.get('appointment')
   const tab = params.get('tab')
   const section = appointmentId || (tab !== 'slots' && tab !== 'profile') ? 'overview' : tab
@@ -123,7 +186,9 @@ export function DoctorDashboard() {
   useEffect(() => {
     const controller = new AbortController()
     setSlotError('')
-    api<Slot[]>('/doctor/slots', { signal: controller.signal }).then(setSlots).catch(err => {
+    api<(Slot & { can_remove: boolean })[]>('/doctor/slots', { signal: controller.signal }).then(rows => {
+      if (!controller.signal.aborted) setSlots(rows)
+    }).catch(err => {
       if (!controller.signal.aborted) setSlotError(err.message)
     })
     return () => controller.abort()
@@ -194,7 +259,7 @@ export function DoctorDashboard() {
           onChanged={() => { refreshAppointments(); refreshSlots() }} />)}</div> :
         <EmptyState icon={<CalendarDays />} title="No appointments yet" text="Create available slots so patients can book a visit." />}
     </section>}
-    {section === 'slots' && <div className="split-dashboard content-enter">
+    {section === 'slots' && <><GoogleCalendarSetup result={params.get('calendar')} /><div className="split-dashboard content-enter">
       <section className="content-card"><h2>Add availability</h2><p>Times are in India Standard Time (IST).</p>
         {profileError && <><ErrorBox message={profileError} /><button className="outline-button small" onClick={retryProfile}>Reload profile</button></>}
         {!profile && !profileError && <Loading inline>Checking profile…</Loading>}
@@ -214,7 +279,7 @@ export function DoctorDashboard() {
           </div></LoadingPreview> : upcoming.length ? <div className="manage-slots content-enter">{upcoming.map(slot =>
             <div key={slot.id}><span className="mini-icon">{slot.mode === 'clinic' ? <Hospital size={18} /> : <Video size={18} />}</span>
               <div><b>{dateTime(slot.start_at)}</b><small>{slot.mode === 'clinic' ? 'Clinic' : 'Video'} · {slot.status}</small></div>
-              {slot.status === 'available' && <ActionButton type="button" className="text-button" pending={pending === slot.id}
+              {slot.can_remove && <ActionButton type="button" className="text-button" pending={pending === slot.id}
                 pendingLabel="Removing…" disabled={pending !== null} aria-label={`Remove ${dateTime(slot.start_at)} slot`} onClick={() => void update(slot.id, async () => {
                 await api(`/doctor/slots/${slot.id}`, { method: 'DELETE' })
                 setMessage('Slot removed.')
@@ -222,7 +287,7 @@ export function DoctorDashboard() {
               })}>Remove</ActionButton>}
             </div>)}</div> : <p className="muted">No upcoming slots.</p>}
       </section>
-    </div>}
+    </div></>}
     {section === 'profile' && (profileError ? <><ErrorBox message={profileError} />
       <button className="outline-button small" onClick={retryProfile}>Reload profile</button></> : !profile ? <Loading>Loading practice profile…</Loading> :
       <section className="content-card profile-edit content-enter" id="practice-profile" tabIndex={-1}><h2>Practice profile</h2><p>Patients see these details in the doctor directory.</p>

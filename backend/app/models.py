@@ -74,8 +74,9 @@ class PasswordResetChallenge:
 
 @dataclass(kw_only=True)
 class GuestPatient:
-    phone: str
     id: int | None = None
+    email: str | None = None
+    phone: str | None = None
 
 
 @dataclass(kw_only=True)
@@ -160,6 +161,40 @@ class Appointment:
     cancelled_by: str | None = None
     cancellation_fee_paise: int | None = None
     prescription_revision: int = 0
+
+
+@dataclass(kw_only=True)
+class GoogleCalendarConnection:
+    doctor_id: int
+    subject: str
+    email: str
+    refresh_token: str = field(repr=False)
+    status: str = "connected"
+
+
+@dataclass(kw_only=True)
+class GoogleCalendarState:
+    key: str
+    doctor_id: int
+    session_hash: str
+    verifier: str = field(repr=False)
+    nonce: str
+    expires_at: datetime
+    claimed: bool = False
+
+
+@dataclass(kw_only=True)
+class VideoMeeting:
+    appointment_id: int
+    doctor_id: int
+    event_id: str
+    status: str = "reserved"
+    organizer_subject: str | None = None
+    url: str | None = None
+    next_attempt_at: datetime | None = None
+    attempts: int = 0
+    lease_until: datetime | None = None
+    lease_token: str | None = None
 
 
 @dataclass(kw_only=True)

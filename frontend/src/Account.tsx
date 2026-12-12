@@ -1,12 +1,14 @@
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react'
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom'
-import { ArrowRight, Check, Eye, EyeOff, Mail, Smartphone } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff } from 'lucide-react'
 import { api, ApiError, post } from './api'
-import type { ContactChannel, DoctorRegistration, RegistryLookup, User } from './api'
+import type { DoctorRegistration, RegistryLookup, User } from './api'
 import { ActionButton } from './ui'
 
 type AuthState = { user: User | null; pendingVerification: User | null; setAccount: (account: User | null) => void }
+type AccountType = 'patient' | 'doctor'
+const NEW_PASSWORD_MIN_LENGTH = 8
 export const AuthContext = createContext<AuthState>({ user: null, pendingVerification: null, setAccount: () => {} })
 export const useAuth = () => useContext(AuthContext)
 
@@ -18,14 +20,17 @@ export async function fetchAccount(signal?: AbortSignal): Promise<User | null> {
   catch (err) { if (err instanceof ApiError && err.status === 401) return null; throw err }
 }
 
-export function accountPath(page: 'login' | 'signup' | 'verify-contacts' | 'forgot-password', next = '') {
-  return `/${page}${next ? `?${new URLSearchParams({ next })}` : ''}`
+export function accountPath(page: 'login' | 'signup' | 'verify-contacts' | 'forgot-password', next = '', role?: AccountType) {
+  const params = new URLSearchParams()
+  if (next) params.set('next', next)
+  if (role) params.set('role', role)
+  return `/${page}${params.size ? `?${params}` : ''}`
 }
 
 function useReturnPath() {
   const [params] = useSearchParams()
   const next = params.get('next') ?? ''
-  return /^\/(?:doctors\/\d+|meeting\/\d+|urgent(?:\/(?:manage|meeting\/\d+))?|dashboard|admin(?:\/(?:appointments|slots|accounts|doctors|transactions))?)(?:\?|$)/.test(next) ? next : ''
+  return /^\/(?:doctors\/\d+|meeting\/\d+|urgent(?:\/(?:manage|meeting\/\d+))?|dashboard|practice|account|admin(?:\/(?:appointments|slots|accounts|doctors|transactions))?)(?:\?|$)/.test(next) ? next : ''
 }
 
 function accountDestination(user: User, next: string) {
@@ -42,8 +47,17 @@ function AccountLayout({ title, description, children }: { title: string; descri
   </div></div>
 }
 
+function AccountTypeSelector({ role, disabled, onChange }: { role: AccountType; disabled: boolean; onChange: (role: AccountType) => void }) {
+  return <div className="signup-tabs" role="group" aria-label="Account type">
+    <button type="button" aria-pressed={role === 'patient'} className={role === 'patient' ? 'active' : ''} disabled={disabled} onClick={() => onChange('patient')}>Patient</button>
+    <button type="button" aria-pressed={role === 'doctor'} className={role === 'doctor' ? 'active' : ''} disabled={disabled} onClick={() => onChange('doctor')}>Doctor</button>
+  </div>
+}
+
 export function Login() {
   const { setAccount, user, pendingVerification } = useAuth()
+  const [params, setParams] = useSearchParams()
+  const role = params.get('role') === 'doctor' ? 'doctor' : 'patient'
   const next = useReturnPath()
   const { state } = useLocation()
   const [error, setError] = useState('')
@@ -51,51 +65,110 @@ export function Login() {
   const account = user ?? pendingVerification
   if (account) return <Navigate to={accountDestination(account, next)} state={state} replace />
 
+  const switchRole = (value: AccountType) => {
+    if (value === role) return
+    const updated = new URLSearchParams(params)
+    updated.set('role', value)
+    setError('')
+    setParams(updated, { replace: true, state })
+  }
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setBusy(true)
     setError('')
     const data = Object.fromEntries(new FormData(event.currentTarget))
-    try { setAccount(await post<User>('/auth/login', data)) }
+    try { setAccount(await post<User>('/auth/login', { ...data, role })) }
     catch (err) { setError((err as Error).message) }
     finally { setBusy(false) }
   }
 
-  return <AccountLayout title="Sign in" description={next.startsWith('/doctors/')
+  return <AccountLayout title="Sign in" description={role === 'patient' && next.startsWith('/doctors/')
     ? 'Use your patient account to keep your selected appointment time.' : undefined}>
+    <AccountTypeSelector role={role} disabled={busy} onChange={switchRole} />
     <form className="account-form" onSubmit={submit}>
       <Field label="Email address" name="email" type="email" autoComplete="username" required />
       <PasswordField />
-      <Link className="account-recovery-link" to={accountPath('forgot-password', next)} state={state}>Forgot password?</Link>
+      <Link className="account-recovery-link" to={accountPath('forgot-password', next, role)} state={state}>Forgot password?</Link>
       {error && <ErrorBox message={error} />}
       <ActionButton className="button full" pending={busy} pendingLabel="Signing in…">Sign in <ArrowRight size={17} aria-hidden="true" /></ActionButton>
     </form>
-    <p className="auth-switch">New to MediConnect? <Link to={accountPath('signup', next)} state={state}>Create an account</Link></p>
+    <p className="auth-switch">New to MediConnect? <Link to={accountPath('signup', next, role)} state={state}>Create an account</Link></p>
   </AccountLayout>
 }
 
-function PasswordField({ creating = false, label = 'Password' }: { creating?: boolean; label?: string }) {
+function PasswordField({ creating = false, label = 'Password', name = 'password', disabled = false }: {
+  creating?: boolean; label?: string; name?: string; disabled?: boolean
+}) {
   const [visible, setVisible] = useState(false)
   const id = useId()
   return <div>
     <div className="password-field">
       <label htmlFor={id}>{label}
-        <input id={id} name="password" type={visible ? 'text' : 'password'} required maxLength={128}
-          minLength={creating ? 8 : undefined} autoComplete={creating ? 'new-password' : 'current-password'}
+        <input id={id} name={name} type={visible ? 'text' : 'password'} required maxLength={128} disabled={disabled}
+          minLength={creating ? NEW_PASSWORD_MIN_LENGTH : undefined} autoComplete={creating ? 'new-password' : 'current-password'}
           aria-describedby={creating ? id + '-hint' : undefined} />
       </label>
-      <button type="button" className="text-button password-toggle" aria-controls={id}
+      <button type="button" className="text-button password-toggle" aria-controls={id} disabled={disabled}
         aria-label={visible ? 'Hide password' : 'Show password'} onClick={() => setVisible(value => !value)}>
         {visible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
       </button>
     </div>
-    {creating && <small className="field-hint" id={id + '-hint'}>Use at least 8 characters.</small>}
+    {creating && <small className="field-hint" id={id + '-hint'}>
+      Use at least {NEW_PASSWORD_MIN_LENGTH} characters. Try several unrelated words.
+    </small>}
   </div>
+}
+
+export function AccountSettings() {
+  const { user, setAccount } = useAuth()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+
+  const change = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const fields = new FormData(form)
+    const currentPassword = fields.get('current_password')
+    const newPassword = fields.get('new_password')
+    setError('')
+    setSaved(false)
+    if (newPassword !== fields.get('confirmation')) {
+      setError('The new passwords don’t match.')
+      return
+    }
+    setBusy(true)
+    try {
+      await post('/auth/password-change', { current_password: currentPassword, new_password: newPassword })
+      form.reset()
+      setSaved(true)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) setAccount(null)
+      else setError((err as Error).message)
+    } finally { setBusy(false) }
+  }
+
+  return <AccountLayout title="Account" description={user?.email}>
+    <section aria-labelledby="change-password-title" className="contact-step">
+      <div className="contact-heading"><h2 id="change-password-title">Change password</h2></div>
+      <form className="account-form" onSubmit={change}>
+        <PasswordField label="Current password" name="current_password" disabled={busy} />
+        <PasswordField creating label="New password" name="new_password" disabled={busy} />
+        <Field label="Confirm new password" name="confirmation" type="password" autoComplete="new-password"
+          minLength={NEW_PASSWORD_MIN_LENGTH} maxLength={128} disabled={busy} required />
+        {error && <ErrorBox message={error} />}
+        {saved && <p className="success-box" role="status">Password updated. Other sessions were signed out.</p>}
+        <ActionButton className="button full" pending={busy} pendingLabel="Updating password…">Update password</ActionButton>
+      </form>
+    </section>
+  </AccountLayout>
 }
 
 export function ForgotPassword() {
   const { user } = useAuth()
   const { state } = useLocation()
+  const [params] = useSearchParams()
+  const role = params.get('role') === 'doctor' ? 'doctor' : 'patient'
   const next = useReturnPath()
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
@@ -147,10 +220,11 @@ export function ForgotPassword() {
     finally { setPending(null) }
   }
 
-  const signIn = <Link to={accountPath('login', next)} state={state}>Back to sign in</Link>
+  const loginPath = accountPath('login', next, role)
+  const signIn = <Link to={loginPath} state={state}>Back to sign in</Link>
   if (step === 'done') return <AccountLayout title="Password updated">
     <p role="status">Sign in again with your new password.</p>
-    <Link className="button full" to={accountPath('login', next)} state={state} replace>Sign in</Link>
+    <Link className="button full" to={loginPath} state={state} replace>Sign in</Link>
   </AccountLayout>
 
   return <AccountLayout title="Reset your password" description={step === 'email'
@@ -175,7 +249,7 @@ export function ForgotPassword() {
           pattern="[0-9]{6}" maxLength={6} required />
         <PasswordField creating label="New password" />
         <Field label="Confirm new password" name="confirmation" type="password" autoComplete="new-password"
-          minLength={8} maxLength={128} required />
+          minLength={NEW_PASSWORD_MIN_LENGTH} maxLength={128} required />
         {error && <ErrorBox message={error} />}
         <ActionButton className="button full" pending={pending === 'reset'} pendingLabel="Updating password…"
           disabled={pending !== null || code.length !== 6}>Reset password</ActionButton>
@@ -200,6 +274,7 @@ export function Signup() {
   const role = params.get('role') === 'doctor' ? 'doctor' : 'patient'
   const { setAccount, user, pendingVerification } = useAuth()
   const next = useReturnPath()
+  const emailHintId = useId()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [registration, setRegistration] = useState(registrationFields)
@@ -232,7 +307,7 @@ export function Signup() {
       if (version === searchVersion.current) setSearch({ state: 'error', message: (err as Error).message })
     }
   }
-  const switchRole = (value: string) => {
+  const switchRole = (value: AccountType) => {
     if (value === role) return
     const updated = new URLSearchParams(params)
     updated.set('role', value)
@@ -256,18 +331,19 @@ export function Signup() {
 
   return <div className="signup-stage"><div className="signup-shell shell">
     <div className="page-intro"><h1>{role === 'doctor' ? 'Register as a doctor' : 'Create a patient account'}</h1>
-      <p>Verify your email and mobile number to activate your account.</p></div>
-    <div className="signup-tabs" role="group" aria-label="Account type">
-      <button type="button" aria-pressed={role === 'patient'} className={role === 'patient' ? 'active' : ''} disabled={busy} onClick={() => switchRole('patient')}>Patient</button>
-      <button type="button" aria-pressed={role === 'doctor'} className={role === 'doctor' ? 'active' : ''} disabled={busy} onClick={() => switchRole('doctor')}>Doctor</button>
-    </div>
+      <p>Verify your email to activate your account.</p></div>
+    <AccountTypeSelector role={role} disabled={busy} onChange={switchRole} />
     <form className="signup-card" onSubmit={submit}>
       <div className="form-section">
         <h2>Account details</h2>
         <div className="form-grid">
           <Field label="Full name" name="full_name" autoComplete="name" maxLength={120} required
             value={registration.full_name} onChange={event => changeRegistration('full_name', event.target.value)} />
-          <Field label="Email address" name="email" type="email" autoComplete="email" maxLength={320} required />
+          <div>
+            <Field label="Email address" name="email" type="email" autoComplete="email" maxLength={320}
+              aria-describedby={emailHintId} required />
+            <small className="field-hint" id={emailHintId}>Include an @ sign, like name@example.com.</small>
+          </div>
           <PhoneField label="Mobile number" name="phone" />
           <PasswordField creating />
         </div>
@@ -328,12 +404,10 @@ export function Signup() {
       </>}
       {error && <ErrorBox message={error} />}
       <ActionButton className="button" pending={busy} pendingLabel="Starting verification…">Continue to verification <ArrowRight size={17} aria-hidden="true" /></ActionButton>
-      <p className="auth-switch">Already have an account? <Link to={accountPath('login', next)} state={state}>Sign in</Link></p>
+      <p className="auth-switch">Already have an account? <Link to={accountPath('login', next, role)} state={state}>Sign in</Link></p>
     </form>
   </div></div>
 }
-
-const contactLabels = { email: 'Email address', phone: 'Mobile number' }
 
 export function VerifyContacts() {
   const { user, pendingVerification } = useAuth()
@@ -342,22 +416,15 @@ export function VerifyContacts() {
   if (user) return <Navigate to={accountDestination(user, next)} state={state} replace />
   if (!pendingVerification) return <Navigate to={accountPath('login', next)} state={state} replace />
 
-  const channel = pendingVerification.contacts.email.verified ? 'phone' : 'email'
-  return <AccountLayout title="Verify your contact details" description="Confirm both your email and mobile number to sign in and use MediConnect services.">
-    <ol className="contact-progress" aria-label="Verification progress">
-      {(['email', 'phone'] as const).map(item => <li key={item} aria-current={channel === item ? 'step' : undefined}>
-        {pendingVerification.contacts[item].verified ? <Check size={17} /> : item === 'email' ? <Mail size={17} /> : <Smartphone size={17} />}
-        <span>{contactLabels[item]}{pendingVerification.contacts[item].verified && <span className="visually-hidden"> verified</span>}</span>
-      </li>)}
-    </ol>
-    <ContactStep key={channel} user={pendingVerification} channel={channel} />
+  return <AccountLayout title="Verify your email" description="Enter the code sent to your email to activate your account.">
+    <EmailVerification user={pendingVerification} />
     <p className="auth-switch"><Link to="/doctors">Browse doctors and available times</Link></p>
   </AccountLayout>
 }
 
-function ContactStep({ user, channel }: { user: User; channel: ContactChannel }) {
+function EmailVerification({ user }: { user: User }) {
   const { setAccount } = useAuth()
-  const status = user.contacts[channel]
+  const status = user.contacts.email
   const [editing, setEditing] = useState(false)
   const [pendingAction, setPendingAction] = useState<'send' | 'verify' | 'edit' | null>(null)
   const [code, setCode] = useState('')
@@ -367,8 +434,7 @@ function ContactStep({ user, channel }: { user: User; channel: ContactChannel })
   const codeField = useRef<HTMLInputElement>(null)
   const validCode = !!status.expires_at && Date.parse(status.expires_at) > now
   const wait = status.resend_at ? Math.max(0, Math.ceil((Date.parse(status.resend_at) - now) / 1000)) : 0
-  const endpoint = `/auth/contacts/${channel}`
-  const transport = channel === 'email' ? 'email' : 'SMS'
+  const endpoint = '/auth/contacts/email'
   const busy = pendingAction !== null
   useEffect(() => {
     if (!status.resend_at && !status.expires_at) return
@@ -391,14 +457,11 @@ function ContactStep({ user, channel }: { user: User; channel: ContactChannel })
       setAccount(updated)
       if (action === 'send') {
         setCode('')
-        setNotice(`Check your ${transport} for the code. It expires in 10 minutes.`)
-        codeField.current?.focus()
+        setNotice('Check your email for the code. It expires in 10 minutes.')
       } else if (action === 'edit') {
         setEditing(false)
         setCode('')
-        setNotice(`${contactLabels[channel]} updated.`)
-      } else if (channel === 'email') {
-        requestAnimationFrame(() => document.getElementById('contact-step-title')?.focus())
+        setNotice('Email address updated.')
       }
     } catch (err) {
       setError((err as Error).message)
@@ -410,28 +473,26 @@ function ContactStep({ user, channel }: { user: User; channel: ContactChannel })
   }
 
   return <section className="contact-step" aria-labelledby="contact-step-title">
-    <div className="contact-heading"><div><h2 id="contact-step-title" tabIndex={-1}>{contactLabels[channel]}</h2><p>{user[channel]}</p></div>
+    <div className="contact-heading"><div><h2 id="contact-step-title">Email address</h2><p>{user.email}</p></div>
       <button type="button" className="text-button" disabled={busy} onClick={() => { setEditing(!editing); setError(''); setNotice('') }}>{editing ? 'Cancel' : 'Change'}</button>
     </div>
     {notice && <p className="contact-notice" role="status">{notice}</p>}
     {error && <ErrorBox message={error} />}
     {editing ? <form className="account-form" onSubmit={event => void submit('edit', event)}>
-      {channel === 'phone'
-        ? <PhoneField label="New mobile number" name="value" defaultValue={user.phone} />
-        : <Field label="New email address" name="value" defaultValue={user.email} type="email" maxLength={320} required />}
+      <Field label="New email address" name="value" defaultValue={user.email} type="email" maxLength={320} required />
       <Field label="Current password" name="password" type="password" autoComplete="current-password" maxLength={128} required />
       <ActionButton className="button full" pending={pendingAction === 'edit'} pendingLabel="Saving changes…">Save changes</ActionButton>
     </form> : validCode ? <form className="account-form" onSubmit={event => void submit('verify', event)}>
       <label>6-digit code<input ref={codeField} name="code" value={code} onChange={event => setCode(event.target.value.replace(/[^0-9]/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></label>
       <ActionButton className="button full" pending={pendingAction === 'verify'} pendingLabel="Checking code…" disabled={busy || code.length !== 6}>
-        Verify {channel === 'email' ? 'email' : 'mobile number'}
+        Verify email
       </ActionButton>
       <ActionButton type="button" className="text-button resend-button" pending={pendingAction === 'send'} pendingLabel="Sending code…"
         disabled={busy || wait > 0} onClick={() => void submit('send')}>{wait ? `Resend code in ${wait}s` : 'Resend code'}</ActionButton>
     </form> : <div className="account-form">
-      <p>{status.resend_at ? 'Request a new code to continue.' : `We’ll send a 6-digit code by ${transport}.`}</p>
+      <p>{status.resend_at ? 'Request a new code to continue.' : 'We’ll send a 6-digit code by email.'}</p>
       <ActionButton type="button" className="button full" pending={pendingAction === 'send'} pendingLabel="Sending code…"
-        disabled={busy || wait > 0} onClick={() => void submit('send')}>{wait ? `Send code in ${wait}s` : `Send ${transport} code`}</ActionButton>
+        disabled={busy || wait > 0} onClick={() => void submit('send')}>{wait ? `Send code in ${wait}s` : 'Send email code'}</ActionButton>
     </div>}
   </section>
 }

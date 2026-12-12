@@ -15,20 +15,32 @@ export function loadScript(src: string): Promise<void> {
   if (existing) return existing
   const loading = new Promise<void>((resolve, reject) => {
     const script = document.createElement('script')
-    script.src = src
-    script.onload = () => resolve()
-    script.onerror = () => {
+    const timer = window.setTimeout(fail, 15_000)
+    function fail() {
+      window.clearTimeout(timer)
       script.remove()
       scriptLoads.delete(src)
       reject(new Error('Could not connect to the external service. Try again.'))
     }
+    script.src = src
+    script.onload = () => { window.clearTimeout(timer); resolve() }
+    script.onerror = fail
     document.body.appendChild(script)
   })
   scriptLoads.set(src, loading)
   return loading
 }
 
-export async function openCheckout(checkout: Checkout, doctorName: string,
+export async function openCheckout(...args: Parameters<typeof runCheckout>) {
+  window.dispatchEvent(new CustomEvent('mediconnect:checkout', { detail: true }))
+  try {
+    return await runCheckout(...args)
+  } finally {
+    window.dispatchEvent(new CustomEvent('mediconnect:checkout', { detail: false }))
+  }
+}
+
+async function runCheckout(checkout: Checkout, doctorName: string,
   verify: (payment: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => Promise<Appointment>) {
   const provider = window as Window & { Razorpay?: new (options: Record<string, unknown>) => { open: () => void } }
   if (!provider.Razorpay) await loadScript('https://checkout.razorpay.com/v1/checkout.js')
@@ -101,7 +113,7 @@ function CancellationDialog({ item, endpoint, quote: initial, close, onCancelled
     <dl className="money-summary">
       <div><dt>Amount paid</dt><dd>{rupees(quote.paid_paise)}</dd></div>
       <div><dt>Cancellation deduction{quote.paid_paise > 0 && ` (${quote.fee_percent}%)`}</dt><dd>{rupees(quote.fee_paise)}</dd></div>
-      <div><dt>Test refund</dt><dd>{rupees(quote.refund_paise)}</dd></div>
+      <div><dt>Refund</dt><dd>{rupees(quote.refund_paise)}</dd></div>
     </dl>
     {item.payment_processing && <p>If your pending payment is captured after cancellation, it will be refunded in full.</p>}
     {error && <ErrorBox message={error} />}
@@ -185,10 +197,14 @@ export function AppointmentCard({ item, role, onChanged, checkoutError }: {
     </div>
     <div className="appointment-info">
       <span><CalendarDays size={16} /> {dateTime(item.start_at)} IST</span>
-      <span><CreditCard size={16} /> {rupees(item.amount_paise)} · test payment</span>
+      <span><CreditCard size={16} /> {rupees(item.amount_paise)} · Razorpay</span>
       {item.mode === 'clinic' && <span><MapPin size={16} /> {item.clinic_name}, {item.clinic_address}</span>}
     </div>
     {item.status === 'confirmed' && item.mode === 'online' && !canJoin && now < start && <p className="booking-note">Join opens 15 minutes before the appointment.</p>}
+    {item.meeting_status === 'preparing' && <p className="booking-note" role="status">Preparing your Google Meet link.</p>}
+    {item.meeting_status === 'unavailable' && <p className="booking-note">{role === 'doctor'
+      ? 'Google Meet link unavailable. Check your Google Calendar connection in Availability.'
+      : 'Your Google Meet link is currently unavailable.'}</p>}
     {pending && role !== 'doctor' && !item.payment_processing && <p className="booking-note">Reserved until {dateTime(item.hold_expires_at)} IST.</p>}
     {item.cancelled_at && <p className="booking-note">Cancelled by {item.cancelled_by === 'admin' ? 'MediConnect' : item.cancelled_by === 'doctor' ? 'the doctor' : 'the patient'} on {dateTime(item.cancelled_at)} IST.
       {!!item.cancellation_fee_paise && ` Deduction ${rupees(item.cancellation_fee_paise)}.`}</p>}
@@ -206,8 +222,9 @@ export function AppointmentCard({ item, role, onChanged, checkoutError }: {
         ? <button className="outline-button small" onClick={onChanged}>Refresh payment status</button>
         : <ActionButton className="button button-small" pending={pendingAction === 'pay' || pendingAction === 'verify-payment'}
           pendingLabel={pendingAction === 'verify-payment' ? 'Verifying payment…' : 'Opening checkout…'}
-          disabled={busy || savingPrescription} onClick={() => void resumePayment()}><CreditCard size={16} aria-hidden="true" /> Complete test payment</ActionButton>)}
-      {item.status === 'confirmed' && item.mode === 'online' && canJoin && <Link className="button button-small" to={`${role === 'guest' ? '/urgent' : ''}/meeting/${item.id}`}><Video size={16} aria-hidden="true" /> Join video visit</Link>}
+          disabled={busy || savingPrescription} onClick={() => void resumePayment()}><CreditCard size={16} aria-hidden="true" /> Complete payment</ActionButton>)}
+      {item.status === 'confirmed' && item.mode === 'online' && canJoin && (!item.meeting_status || item.meeting_status === 'ready') &&
+        <Link className="button button-small" to={`${role === 'guest' ? '/urgent' : ''}/meeting/${item.id}`}><Video size={16} aria-hidden="true" /> Join video visit</Link>}
       {item.status === 'confirmed' && role === 'doctor' && now >= start && <ActionButton className="outline-button small"
         pending={pendingAction === 'complete'} pendingLabel="Updating…" disabled={busy} onClick={() => void complete()}>Mark completed</ActionButton>}
       {item.can_cancel && now < start && (item.status === 'confirmed' || pending) && <ActionButton className="text-button danger"

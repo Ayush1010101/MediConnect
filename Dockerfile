@@ -3,6 +3,7 @@ WORKDIR /build/frontend
 COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN npm install -g pnpm@11.19.0 && pnpm install --frozen-lockfile
 COPY frontend/ ./
+COPY LuMIAQ/ /build/LuMIAQ/
 COPY backend/app /build/backend/app
 RUN pnpm build
 

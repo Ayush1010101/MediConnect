@@ -48,9 +48,9 @@ The account appears as an administrator in sign-in responses and account lists.
 | `loginsessions` | SHA-256 token hash `_id` | `user_id`, `expires_at`. Raw session tokens are never stored. |
 | `authratelimits` | Hashed fixed-window key `_id` | Atomic request counts and an expiry timestamp for login, signup and code delivery limits. |
 | `passwordresetchallenges` | HMAC-derived email key `_id` | Single-use email recovery code digest, user reference, session generation, attempt count and expiry. A TTL index removes expired challenges. |
-| `guestpatients` | Integer `_id` | Guest identity keyed by verified mobile number. |
+| `guestpatients` | Integer `_id` | Guest identity keyed by verified email, with a mobile number on older records. |
 | `guestsessions` | SHA-256 token hash `_id` | `guest_id` and session expiry. |
-| `guestchallenges` | Keyed phone digest `_id` | Hashed challenge token, code digest, attempt count and expiry. |
+| `guestchallenges` | Keyed email digest `_id` | Hashed challenge token, code digest, attempt count and expiry. |
 | `verificationchecks` | Integer `_id` | Doctor reference, lookup outcome, source URL, matched name, details, checked timestamp. |
 | `slots` | Integer `_id` | Doctor reference, clinic/online mode, start/end, status, hold deadline and current appointment reference. |
 | `appointments` | Integer `_id` | Registered patient or guest reference, doctor and slot references, booking state and cancellation details. |
@@ -118,7 +118,7 @@ booking/payment changes and require MongoDB Atlas or another replica set.
 | --- | --- |
 | Users | Unique email; role lookup |
 | Sessions | User lookup; TTL on `expires_at` with `expireAfterSeconds: 0` |
-| Guest access | Unique mobile number; TTL on guest sessions and SMS challenges |
+| Guest access | Unique verified email; TTL on guest sessions and email challenges |
 | Auth rate limits | TTL on `expires_at` |
 | Doctor profiles | Unique normalized council + registration; published status/specialty/city |
 | Verification checks | Doctor and newest check first |
@@ -158,12 +158,19 @@ Full setup needs `collMod` permission: use a setup account with `readWrite` and
 `dbAdmin` on the target database. The ordinary app account can remain `readWrite`.
 Do not grant broad cluster-admin access just to run this setup.
 
-Setup audits existing documents before changing collection options. It never
-renames collections, drops existing indexes, or rewrites business documents. It
-adds missing collections and records the current schema version only after all steps
-succeed. MongoDB collection/index changes are not one atomic transaction; if a
+Setup audits existing documents before changing collection options. It adds missing
+collections and records the current schema version after applying validators and indexes.
+MongoDB collection and index changes are applied in separate steps. If a
 permission or index conflict interrupts setup, resolve it and rerun. Index TTL
 cleanup applies to expired sessions, guest challenges and rate-limit windows. Bookings and payment history are kept.
+
+For an existing database, apply schema version 10 before deploying the guest email
+flow. It adds the unique guest email index and removes the old unique phone index.
+Existing bookings keep their guest IDs. Guests with an active phone-based guest
+session can link a verified email from **Guest bookings**. Guests whose old session
+has expired need support to recover those bookings.
+
+Apply schema version 11 before enabling Google Meet. It adds doctor Calendar connections with encrypted refresh tokens, expiring OAuth state, and a meeting record per new Google Meet appointment. Existing Jitsi bookings require no backfill.
 
 For future model changes, update this contract and audit/migrate old documents
 before tightening validators. The validators intentionally reject unknown fields

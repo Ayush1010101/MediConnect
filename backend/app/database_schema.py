@@ -2,7 +2,7 @@
 
 from pymongo import ASCENDING as ASC, DESCENDING as DESC, IndexModel
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 11
 MODEL_COLLECTIONS = {
     "User": ("users", "id"),
     "AdminAction": ("adminactions", "id"),
@@ -16,6 +16,9 @@ MODEL_COLLECTIONS = {
     "VerificationCheck": ("verificationchecks", "id"),
     "Slot": ("slots", "id"),
     "Appointment": ("appointments", "id"),
+    "GoogleCalendarConnection": ("googlecalendarconnections", "doctor_id"),
+    "GoogleCalendarState": ("googlecalendarstates", "key"),
+    "VideoMeeting": ("videomeetings", "appointment_id"),
     "PaymentAttempt": ("paymentattempts", "id"),
     "Refund": ("refunds", "payment_id"),
     "Notification": ("notifications", "id"),
@@ -84,7 +87,7 @@ FIELDS = {
     },
     "authratelimits": {"_id": text(64, 64), "count": integer(1), "expires_at": DATE},
     "passwordresetchallenges": {"_id": text(64, 64), "user_id": ID, "generation": integer(), **CONTACT_CODE_FIELDS},
-    "guestpatients": {"_id": ID, "phone": text(9, 16)},
+    "guestpatients": {"_id": ID, "email": nullable(text(3, 320)), "phone": nullable(text(9, 16))},
     "guestsessions": {"_id": text(64, 64), "guest_id": ID, "expires_at": DATE},
     "guestchallenges": {"_id": text(64, 64), "digest": text(64, 64), "token_hash": text(64, 64),
                         "sent_at": DATE, "expires_at": DATE, "attempts": integer(0, 5)},
@@ -117,6 +120,21 @@ FIELDS = {
         "cancelled_at": nullable(DATE), "cancelled_by": nullable(choice("patient", "guest", "doctor", "admin")),
         "cancellation_fee_paise": nullable(integer()),
         "prescription_revision": integer(),
+    },
+    "googlecalendarconnections": {
+        "_id": ID, "subject": text(1, 255), "email": text(3, 320), "refresh_token": text(1),
+        "status": choice("connected", "reconnect"),
+    },
+    "googlecalendarstates": {
+        "_id": text(64, 64), "doctor_id": ID, "session_hash": text(64, 64),
+        "verifier": text(43, 128), "nonce": text(1), "expires_at": DATE, "claimed": {"bsonType": "bool"},
+    },
+    "videomeetings": {
+        "_id": ID, "doctor_id": ID, "event_id": text(32, 32),
+        "status": choice("reserved", "queued", "reconnect", "ready", "unavailable", "cancel_queued", "cancelled"),
+        "organizer_subject": nullable(text(1, 255)), "url": nullable(text(1, 2048)),
+        "next_attempt_at": nullable(DATE), "attempts": integer(), "lease_until": nullable(DATE),
+        "lease_token": nullable(text(32, 32)),
     },
     "prescriptions": {
         "_id": ID, "version": text(32, 32),
@@ -166,6 +184,7 @@ OPTIONAL_FIELDS = {
     "users": {"email_verified_at", "phone_verified_at", "email_code", "phone_code", "suspended_at",
               "session_generation", "booking_version", "admin_access"},
     "loginsessions": {"generation"},
+    "guestpatients": {"email", "phone"},
     "doctorprofiles": {"hide_until_contacts_verified"},
     "appointments": {"guest_patient_id", "guest_name", "cancelled_at", "cancelled_by", "cancellation_fee_paise",
                      "prescription_revision"},
@@ -179,6 +198,9 @@ VALIDATORS = {
 }
 # A date type alone would still permit negative-duration appointments.
 VALIDATORS["slots"] = {"$and": [VALIDATORS["slots"], {"$expr": {"$gt": ["$end_at", "$start_at"]}}]}
+VALIDATORS["guestpatients"] = {"$and": [VALIDATORS["guestpatients"], {"$or": [
+    {"email": {"$type": "string"}}, {"phone": {"$type": "string"}},
+]}]}
 VALIDATORS["appointments"] = {"$and": [VALIDATORS["appointments"], {"$or": [
     {"patient_id": {"$ne": None}, "guest_patient_id": None, "guest_name": None},
     {"patient_id": None, "guest_patient_id": {"$ne": None}, "guest_name": {"$ne": None}},
@@ -191,9 +213,11 @@ INDEXES = {
     "loginsessions": [IndexModel("user_id"), IndexModel("expires_at", expireAfterSeconds=0)],
     "authratelimits": [IndexModel("expires_at", expireAfterSeconds=0)],
     "passwordresetchallenges": [IndexModel("expires_at", expireAfterSeconds=0)],
-    "guestpatients": [IndexModel("phone", unique=True)],
+    "guestpatients": [IndexModel("email", unique=True, partialFilterExpression={"email": {"$type": "string"}})],
     "guestsessions": [IndexModel("expires_at", expireAfterSeconds=0)],
     "guestchallenges": [IndexModel("expires_at", expireAfterSeconds=0)],
+    "googlecalendarstates": [IndexModel("expires_at", expireAfterSeconds=0), IndexModel("doctor_id")],
+    "videomeetings": [IndexModel([("status", ASC), ("next_attempt_at", ASC)]), IndexModel("doctor_id")],
     "doctorprofiles": [
         IndexModel([("council_key", ASC), ("registration_key", ASC)], unique=True),
         IndexModel([("verification_status", ASC), ("specialty", ASC), ("city", ASC)]),
@@ -250,6 +274,10 @@ REFERENCES = [
     ("appointments", "patient_id", "users", "patient"),
     ("appointments", "guest_patient_id", "guestpatients", None),
     ("appointments", "slot_id", "slots", None),
+    ("googlecalendarconnections", "_id", "doctorprofiles", None),
+    ("googlecalendarstates", "doctor_id", "doctorprofiles", None),
+    ("videomeetings", "_id", "appointments", None),
+    ("videomeetings", "doctor_id", "doctorprofiles", None),
     ("prescriptions", "_id", "appointments", None),
     ("prescriptionaudit", "appointment_id", "appointments", None),
     ("paymentattempts", "appointment_id", "appointments", None),
@@ -325,6 +353,8 @@ def apply_schema(database):
         else:
             database.create_collection(name, **options)
     ensure_indexes(database)
+    if "phone_1" in database.guestpatients.index_information():
+        database.guestpatients.drop_index("phone_1")
     database.schema_migrations.update_one(
         {"_id": SCHEMA_VERSION}, {"$setOnInsert": {"applied_at": datetime.now(timezone.utc)}}, upsert=True)
     return report

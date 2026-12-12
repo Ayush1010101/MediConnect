@@ -1,7 +1,6 @@
 export type Role = 'patient' | 'doctor' | 'admin'
-export type ContactChannel = 'email' | 'phone'
 type ContactStatus = { verified: boolean; expires_at: string | null; resend_at: string | null }
-export type User = { id: number; email: string; full_name: string; phone: string; role: Role; verification_status: string | null; verification_required: boolean; contacts: Record<ContactChannel, ContactStatus> }
+export type User = { id: number; email: string; full_name: string; phone: string; role: Role; practice_access: boolean; verification_status: string | null; verification_required: boolean; contacts: { email: ContactStatus } }
 export type DoctorRegistration = { full_name: string; council: string; registration_number: string }
 export type RegistryLookup = {
   status: 'matched' | 'review' | 'unavailable'
@@ -9,6 +8,10 @@ export type RegistryLookup = {
   record: (DoctorRegistration & { qualifications: string | null }) | null
 }
 export type VisitMode = 'clinic' | 'online'
+export type GoogleCalendarConnection = {
+  status: 'disabled' | 'unavailable' | 'disconnected' | 'connected' | 'reconnect'; email: string | null
+  booking_available?: boolean
+}
 export type Doctor = { id: number; full_name: string; council: string; registration_number: string; registration_date?: string; qualifications: string; specialty: string; experience_years: number; clinic_name: string; clinic_address: string; city: string; bio: string; clinic_fee_rupees: number; online_fee_rupees: number; verification_status: string; verification_method: string; rating: number | null; review_count: number; review_note?: string; reviews?: Review[]; check?: { result: string; detail: string; source_url: string } }
 export type Slot = { id: number; doctor_id: number; mode: VisitMode; start_at: string; end_at: string; status: string }
 export type PrescriptionStatus = 'draft' | 'queued' | 'processing' | 'ready' | 'unreadable' | 'unavailable'
@@ -24,12 +27,14 @@ export type Appointment = {
   mode: VisitMode; booking_kind: 'scheduled' | 'urgent'; status: string; amount_paise: number; amount_rupees: number
   start_at: string; end_at: string; clinic_name: string; clinic_address: string; hold_expires_at: string; reviewed?: boolean
   can_cancel: boolean; payment_processing: boolean; cancelled_at: string | null; cancelled_by: 'patient' | 'guest' | 'doctor' | 'admin' | null
+  meeting_status?: 'preparing' | 'ready' | 'unavailable' | null
   cancellation_fee_paise: number | null; refund: Refund | null
 }
 export type Review = { id: number; rating: number; comment: string; created_at: string }
 export type Notice = {
   id: number; body: string; created_at: string; read_at: string | null
-  target: { type: 'appointment'; appointment_id: number } | { type: 'doctor_profile' } | null
+  meeting_url?: string
+  target: { type: 'appointment'; appointment_id: number; practice?: boolean } | { type: 'doctor_profile' } | null
 }
 export type NotificationInbox = { items: Notice[]; unread_count: number; next_before_id: number | null; through_id: number | null }
 export type Checkout = { key: string; order_id: string; amount: number; currency: string }
@@ -86,7 +91,12 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     throw new ApiError(message, response.status, detail)
   }
   if (response.status === 204) return undefined as T
-  return response.json() as Promise<T>
+  try {
+    return await response.json() as T
+  } catch (error) {
+    if (options.signal?.aborted) throw error
+    throw new ApiError('MediConnect returned an unexpected response. Try again.', response.status)
+  }
 }
 
 export function post<T>(path: string, body?: unknown): Promise<T> {

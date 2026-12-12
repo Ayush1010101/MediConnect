@@ -6,6 +6,7 @@ from pydantic import BaseModel, BeforeValidator, EmailStr, Field, field_validato
 
 
 CleanText = Annotated[str, BeforeValidator(lambda value: value.strip() if isinstance(value, str) else value)]
+NewPassword = Annotated[str, Field(min_length=8, max_length=128)]
 
 
 def normalize_mobile(value: str) -> str:
@@ -19,16 +20,20 @@ def normalize_mobile(value: str) -> str:
     return number
 
 
-ContactChannel = Literal["email", "phone"]
-
-
 class PatientSignup(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    password: NewPassword
     full_name: CleanText = Field(min_length=2, max_length=120)
     phone: str = Field(max_length=32)
 
     _normalize_phone = field_validator("phone")(normalize_mobile)
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def require_email_at_sign(cls, value):
+        if isinstance(value, str) and "@" not in value:
+            raise ValueError("Enter an email address with an @ sign, like name@example.com.")
+        return value
 
 
 class DoctorSignup(PatientSignup):
@@ -63,6 +68,7 @@ class DoctorRegistrationLookup(BaseModel):
 class LoginInput(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
+    role: Literal["patient", "doctor"] | None = None
 
 
 class ContactCodeInput(BaseModel):
@@ -74,7 +80,12 @@ class PasswordResetRequest(BaseModel):
 
 
 class PasswordResetInput(PasswordResetRequest, ContactCodeInput):
-    password: str = Field(min_length=8, max_length=128)
+    password: NewPassword
+
+
+class PasswordChangeInput(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: NewPassword
 
 
 class ContactUpdate(BaseModel):
@@ -109,21 +120,20 @@ class SlotInput(BaseModel):
 
 class BookingInput(BaseModel):
     slot_id: int
+    expected_amount_paise: int | None = Field(default=None, ge=100)
 
 
-class GuestPhoneInput(BaseModel):
-    phone: str = Field(max_length=32)
-
-    _normalize_phone = field_validator("phone")(normalize_mobile)
+class GuestEmailInput(BaseModel):
+    email: EmailStr
 
 
-class GuestCodeInput(GuestPhoneInput, ContactCodeInput):
+class GuestCodeInput(GuestEmailInput, ContactCodeInput):
     challenge: str = Field(min_length=40, max_length=50, pattern=r"^[A-Za-z0-9_-]+$")
+    link_legacy: bool = False
 
 
 class GuestBookingInput(BookingInput):
     full_name: CleanText = Field(min_length=2, max_length=120)
-    expected_amount_paise: int | None = Field(default=None, ge=100)
 
 
 class CancelInput(BaseModel):

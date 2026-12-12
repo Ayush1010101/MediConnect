@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import { ErrorBox, useAuth } from './Account'
@@ -290,7 +290,24 @@ function AccountDialog({ account, onClose, onDone }: { account: AdminAccount; on
 function DeleteAccountDialog({ account, onClose, onDone }: { account: AdminAccount; onClose: () => void; onDone: (message: string) => void }) {
   const action = useAdminAction(onDone)
   const [email, setEmail] = useState('')
-  const confirmed = email.trim().toLowerCase() === account.email.toLowerCase()
+  const [copyMessage, setCopyMessage] = useState('')
+  const confirmationField = useRef<HTMLInputElement>(null)
+  const accountEmailId = useId()
+  const feedbackId = useId()
+  const confirmation = email.trim()
+  const confirmed = confirmation.toLowerCase() === account.email.toLowerCase()
+  const mismatch = !!confirmation && !confirmed
+
+  async function copyEmail() {
+    try {
+      await navigator.clipboard.writeText(account.email)
+      setCopyMessage('Email copied. Paste it into the confirmation field.')
+      confirmationField.current?.focus()
+    } catch {
+      setCopyMessage('Select and copy the email shown above, or type it into the confirmation field.')
+    }
+  }
+
   return <AdminDialog title={'Delete ' + account.full_name} busy={action.busy} onClose={onClose}>
     <p>This permanently removes the account and its linked records from MediConnect, including shared appointment history, prescriptions, reviews and local payment records.</p>
     <p>Upcoming paid appointments and unsettled payments or refunds must be resolved first.</p>
@@ -299,12 +316,28 @@ function DeleteAccountDialog({ account, onClose, onDone }: { account: AdminAccou
         event.preventDefault()
         if (!confirmed) return
         void action.run(async () => {
-          await api(adminPath('accounts/' + account.id), { method: 'DELETE', body: JSON.stringify({ email }) })
+          await api(adminPath('accounts/' + account.id), {
+            method: 'DELETE', body: JSON.stringify({ email: confirmation }),
+          })
           return account.full_name + ' was permanently deleted.'
         })
       }}>
-      <label>Type {account.email} to confirm<input name="email" value={email} onChange={event => setEmail(event.target.value)}
-        maxLength={320} autoComplete="off" autoCapitalize="none" spellCheck={false} required /></label>
+      <div className="admin-delete-email">
+        <strong id={accountEmailId}>{account.email}</strong>
+        <button type="button" className="outline-button small" disabled={action.busy} onClick={() => void copyEmail()}>Copy email</button>
+      </div>
+      <div>
+        <label>Enter the account email to confirm
+          <input ref={confirmationField} name="confirmation" value={email} onChange={event => {
+            setEmail(event.target.value)
+            setCopyMessage('')
+          }} inputMode="email" maxLength={320} autoComplete="off" autoCapitalize="none" spellCheck={false}
+            disabled={action.busy} aria-invalid={mismatch || undefined} aria-describedby={`${accountEmailId} ${feedbackId}`} required />
+        </label>
+        <div id={feedbackId} className="admin-delete-feedback" role="status">
+          {copyMessage || (mismatch ? 'The email must match the account email shown above.' : '')}
+        </div>
+      </div>
     </DialogForm>
   </AdminDialog>
 }
@@ -321,7 +354,7 @@ export function TransactionsPanel({ range, revision }: PanelProps) {
   }), revision)
   return <>
     <section className="admin-list-panel" aria-label="Transactions">
-      <p className="admin-section-note">Razorpay test payments by capture date · IST</p>
+      <p className="admin-section-note">Razorpay payments by capture date · IST</p>
       <ListFilters listing={listing} search="Search by appointment or provider reference" statuses={refundStatuses} />
       <ListResults result={result} listing={listing} empty="No captured transactions match these filters.">{items =>
         <AdminTable label="Transactions" headings={['Appointment', 'Captured', 'Amount', 'Refund', 'Provider references']}>

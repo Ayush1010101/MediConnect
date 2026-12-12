@@ -11,7 +11,7 @@ from .. import contact_verification as otp
 from ..db import MongoStore, as_utc, get_store, utcnow
 from ..holds import expire_hold
 from ..models import Appointment, DoctorProfile, GuestChallenge, GuestPatient, GuestSession, Slot
-from ..schemas import CancelInput, GuestBookingInput, GuestCodeInput, GuestPhoneInput, VerifyPaymentInput
+from ..schemas import CancelInput, GuestBookingInput, GuestCodeInput, GuestEmailInput, VerifyPaymentInput
 from ..security import COOKIE_NAME, limit_requests, request_source, require_role, token_hash
 from . import appointments as booking
 from .common import visible_doctor_user
@@ -21,6 +21,7 @@ verified_patient = require_role("patient")
 COOKIE = "mediconnect_guest"
 COOKIE_PATH = "/api/v1/guest"
 SESSION_SECONDS = 7 * 86400
+GUEST_SESSION_REQUIRED = "Verify your email to manage guest bookings"
 
 
 def _guest_session_key(request: Request, token: str) -> str:
@@ -30,7 +31,7 @@ def _guest_session_key(request: Request, token: str) -> str:
 def _guest_token(request: Request, _account=Depends(verified_patient)) -> str:
     token = request.cookies.get(COOKIE)
     if not token:
-        raise HTTPException(401, "Verify your mobile number to manage guest bookings")
+        raise HTTPException(401, GUEST_SESSION_REQUIRED)
     return _guest_session_key(request, token)
 
 
@@ -38,7 +39,7 @@ def current_guest(token: str = Depends(_guest_token), db: MongoStore = Depends(g
     session = db.get(GuestSession, token)
     guest = db.get(GuestPatient, session.guest_id) if session and as_utc(session.expires_at) > utcnow() else None
     if not guest:
-        raise HTTPException(401, "Verify your mobile number to manage guest bookings")
+        raise HTTPException(401, GUEST_SESSION_REQUIRED)
     return guest
 
 
@@ -67,18 +68,19 @@ def availability(db: MongoStore = Depends(get_store)):
 
 
 @router.post("/otp/send", dependencies=[Depends(verified_patient)])
-def send_code(data: GuestPhoneInput, request: Request, db: MongoStore = Depends(get_store)):
+def send_code(data: GuestEmailInput, request: Request, db: MongoStore = Depends(get_store)):
+    email = data.email.lower()
     secret = otp._secret()
-    key = otp._digest(secret, f"guest:{data.phone}")
+    key = otp._digest(secret, f"guest-email:{email}")
     previous = db.get(GuestChallenge, key)
     now = utcnow()
     if previous and as_utc(previous.sent_at) + otp.RESEND_INTERVAL > now:
         raise HTTPException(429, "Wait one minute before requesting another code.")
     limit_requests(db, "otp-source", otp._digest(secret, request_source(request)), limit=30, seconds=3600)
-    limit_requests(db, "otp-recipient-phone", otp._digest(secret, data.phone), limit=5, seconds=3600)
+    limit_requests(db, "otp-recipient-email", otp._digest(secret, email.casefold()), limit=5, seconds=3600)
     token = secrets.token_urlsafe(32)
     hashed = token_hash(token)
-    code = f"{otp.secrets.randbelow(1_000_000):06d}"
+    code = f"{secrets.randbelow(1_000_000):06d}"
     digest = otp._digest(secret, f"guest-code:{key}:{hashed}:{code}")
     expires_at = now + otp.CODE_LIFETIME
     if previous:
@@ -91,17 +93,28 @@ def send_code(data: GuestPhoneInput, request: Request, db: MongoStore = Depends(
         except DuplicateKeyError:
             raise HTTPException(429, "Wait one minute before requesting another code.") from None
     try:
-        otp.deliver_code("phone", data.phone, code)
+        otp.deliver_code(email, code)
     except (httpx.HTTPError, HTTPException):
         db.delete_one(GuestChallenge, {"_id": key, "token_hash": hashed})
-        raise HTTPException(503, "Could not send the SMS code. Check the number and try again.") from None
+        raise HTTPException(503, "Could not send the code. Check your email address and try again.") from None
     return {"challenge": token, "expires_at": expires_at, "resend_at": now + otp.RESEND_INTERVAL}
 
 
 @router.post("/otp/verify", dependencies=[Depends(verified_patient)])
 def verify_code(data: GuestCodeInput, request: Request, response: Response, db: MongoStore = Depends(get_store)):
+    email = data.email.lower()
     secret = otp._secret()
-    key = otp._digest(secret, f"guest:{data.phone}")
+    key = otp._digest(secret, f"guest-email:{email}")
+    previous_token = request.cookies.get(COOKIE)
+    previous_key = _guest_session_key(request, previous_token) if previous_token else None
+    legacy = None
+    if data.link_legacy:
+        legacy_session = db.get(GuestSession, previous_key) if previous_key else None
+        if not legacy_session or as_utc(legacy_session.expires_at) <= utcnow():
+            raise HTTPException(401, "Your guest session expired. Contact support to recover older bookings.")
+        legacy = db.get(GuestPatient, legacy_session.guest_id)
+        if not legacy or not legacy.phone or legacy.email not in (None, email):
+            raise HTTPException(409, "This guest session has changed. Refresh the page and try again.")
     hashed = token_hash(data.challenge)
     active = {"_id": key, "token_hash": hashed, "expires_at": {"$gt": utcnow()}}
     attempt = db.update(GuestChallenge, {**active, "attempts": {"$lt": otp.MAX_ATTEMPTS}}, {}, increments={"attempts": 1})
@@ -113,28 +126,35 @@ def verify_code(data: GuestCodeInput, request: Request, response: Response, db: 
             raise HTTPException(429, "Too many incorrect codes. Request a new code.")
         raise HTTPException(400, "That code is incorrect. Check the message and try again.")
     active["expires_at"] = {"$gt": utcnow()}
-    if not db.database.guestchallenges.delete_one(active).deleted_count:
+    if not db.delete_one(GuestChallenge, active):
         raise HTTPException(409, "Verification has changed. Request a new code.")
-    guest = db.first(GuestPatient, {"phone": data.phone})
-    if not guest:
+    if legacy:
         try:
-            guest = db.insert(GuestPatient(phone=data.phone))
+            guest = db.update(GuestPatient, {"_id": legacy.id, "email": {"$in": [None, email]}}, {"email": email})
         except DuplicateKeyError:
-            guest = db.first(GuestPatient, {"phone": data.phone})
-    previous_token = request.cookies.get(COOKIE)
-    if previous_token:
-        db.database.guestsessions.delete_one({"_id": _guest_session_key(request, previous_token)})
+            raise HTTPException(409, "This email is already linked to guest bookings. Use a different email to link this session.") from None
+        if not guest:
+            raise HTTPException(409, "This guest session has changed. Refresh the page and try again.")
+    else:
+        guest = db.first(GuestPatient, {"email": email})
+        if not guest:
+            try:
+                guest = db.insert(GuestPatient(email=email))
+            except DuplicateKeyError:
+                guest = db.first(GuestPatient, {"email": email})
     token = secrets.token_urlsafe(32)
     db.insert(GuestSession(token_hash=_guest_session_key(request, token), guest_id=guest.id,
                            expires_at=utcnow() + timedelta(seconds=SESSION_SECONDS)))
+    if previous_key:
+        db.delete_one(GuestSession, {"_id": previous_key})
     response.set_cookie(COOKIE, token, path=COOKIE_PATH, httponly=True, samesite="lax",
                         secure=os.getenv("APP_ENV") == "production", max_age=SESSION_SECONDS)
-    return {"phone": guest.phone}
+    return {"email": email}
 
 
 @router.get("/session")
 def session(guest: GuestPatient = Depends(current_guest)):
-    return {"phone": guest.phone}
+    return {"email": guest.email} if guest.email else {"phone": guest.phone}
 
 
 @router.post("/sign-out")
@@ -146,6 +166,8 @@ def sign_out(response: Response, token: str = Depends(_guest_token), db: MongoSt
 
 @router.post("/appointments", status_code=201)
 def book(data: GuestBookingInput, guest: GuestPatient = Depends(current_guest), db: MongoStore = Depends(get_store)):
+    if not guest.email:
+        raise HTTPException(403, "Verify an email address before booking a new visit.")
     return booking.book_slot(db, data.slot_id, guest_id=guest.id, guest_name=data.full_name,
                              expected_amount_paise=data.expected_amount_paise)
 

@@ -47,8 +47,8 @@ def _save_result(db: MongoStore, payment_id: str, lease: str, changes: dict) -> 
             return
         appointment = tx.get(Appointment, updated.appointment_id)
         if appointment:
-            message = ("Your test refund was processed." if updated.status == "processed"
-                       else "Your test refund needs review. Check your appointment for the latest status.")
+            message = ("Your refund was processed." if updated.status == "processed"
+                       else "Your refund needs review. Check your appointment for the latest status.")
             add_notice(tx, appointment.patient_id, f"refund_{updated.status}", message, appointment_id=appointment.id)
 
     db.run_transaction(save)

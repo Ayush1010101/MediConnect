@@ -1,0 +1,109 @@
+.guide-launcher, .guide-panel {
+  position: fixed;
+  inset: auto max(22px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom)) auto;
+  margin: 0;
+}
+.guide-launcher {
+  z-index: 15;
+  border-radius: 30px;
+  min-height: 52px;
+  gap: 10px;
+  padding: 10px 19px;
+  font-size: .9rem;
+  box-shadow: 0 6px 20px #063c3960, inset 0 1px #ffffff38;
+}
+.guide-launcher[aria-expanded=true] { opacity: 0; }
+.guide-panel {
+  width: min(415px, 100% - 32px);
+  max-width: none;
+  max-height: min(680px, 100dvh - 44px);
+  padding: 0;
+  border: none;
+  border-radius: 22px;
+  background: #f4f9f8;
+  color: var(--ink);
+  box-shadow: 0 18px 55px #0a2f3640;
+  font-size: .93rem;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.guide-panel[open] { display: flex; flex-direction: column; }
+.guide-panel::backdrop { background: #102a352b; }
+body:has(.guide-panel[open]) { overflow: hidden; }
+.guide-header, .guide-footer, .guide-input, .guide-choices { display: flex; align-items: center; gap: 8px; }
+.guide-header {
+  padding: 16px 18px;
+  gap: 13px;
+  color: white;
+  background: var(--brand-gradient);
+}
+.guide-header span, .guide-header button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  background: #ffffff1c;
+  border: 1px solid #ffffff38;
+  border-radius: 14px;
+}
+.guide-header h2 { font-size: 1.17rem; margin: 1px 0 0; letter-spacing: -.025em; }
+.guide-header small { color: #d2f8ed; font-weight: 600; }
+.guide-header button { margin-left: auto; color: inherit; background: transparent; border: none; }
+.guide-header button:hover { background: #ffffff20; }
+.guide-header button:focus-visible { outline-color: white; }
+.guide-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 20px 18px; }
+.guide-intro { padding: 0 2px 16px; }
+.guide-intro strong { font-size: 1.05rem; }
+.guide-intro p, .guide-explanation, .guide-results > p { font-size: .89rem; margin: 5px 0 0; }
+.guide-bubble, .guide-reply {
+  width: fit-content;
+  max-width: 93%;
+  padding: 11px 14px;
+  margin: 0;
+  border-radius: 4px 16px 16px;
+  background: white;
+  box-shadow: 0 1px 4px #12423b0c;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  line-height: 1.45;
+}
+.guide-reply { margin: 10px 0 14px auto; border-radius: 16px 4px 16px 16px; color: white; background: var(--accent); border: none; }
+.guide-current { scroll-margin-top: 14px; outline: none; }
+.guide-current .guide-bubble { font-weight: 700; }
+.guide-explanation { margin-bottom: 9px; }
+.guide-choices { flex-wrap: wrap; margin-top: 14px; }
+.guide-choices button { border-radius: 30px; font-size: .87rem; }
+.guide-choices button:hover { background: var(--soft-green); border-color: var(--accent); }
+.guide-input { margin-top: 14px; }
+.guide-input input { flex: 1; min-width: 0; padding: 10px; border: 1px solid #b8d1cc; border-radius: 10px; color: inherit; font-size: 1rem; }
+.guide-footer { border-top: 1px solid var(--line); background: white; padding: 8px 15px; font-size: .82rem; flex-wrap: wrap; gap: 2px; }
+.guide-footer .text-button { padding: 10px 6px; }
+.guide-footer a { margin-left: auto; font-weight: 700; color: var(--accent-hover); padding: 10px 3px; }
+.guide-footer a:hover { text-decoration: underline; }
+.guide-emergency { background: #fff4ef; border: 1px solid #eecfbd; border-radius: 14px; padding: 16px; }
+.guide-emergency h3 { color: #92342f; margin-bottom: 6px; }
+.guide-emergency .button { background: #92342f; border-color: #92342f; }
+.guide-results { scroll-margin-top: 16px; }
+.guide-results h3 { margin-bottom: 0; }
+.guide-results > small { display: block; color: var(--muted-ink); line-height: 1.45; margin-top: 3px; }
+.guide-results .text-button { padding: 8px 0; font-size: .87rem; display: block; }
+.guide-results .doctor-card { padding: 15px; margin: 6px 0 14px; }
+.guide-results .doctor-card-top { min-height: 0; gap: 10px; margin-bottom: 9px; }
+.guide-results .avatar { width: 42px; height: 42px; font-size: .9rem; }
+.guide-results .doctor-meta { color: var(--muted-ink); gap: 5px; padding-bottom: 9px; }
+.guide-results .doctor-card-bottom { margin-top: 9px; }
+.guide-results .card-link { margin-top: 4px; }
+.guide-rank { color: var(--accent-hover); font-weight: 750; margin-bottom: 9px; font-size: .8rem; }
+@media (max-width: 700px) {
+  .guide-launcher { right: 14px; bottom: max(14px, env(safe-area-inset-bottom)); width: 52px; padding: 0; }
+  .guide-launcher span { display: none; }
+  .guide-panel {
+    right: 8px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: min(415px, 100% - 16px);
+    max-height: calc(100dvh - 16px - env(safe-area-inset-bottom));
+    border-radius: 18px;
+  }
+  .guide-scroll { padding: 16px 13px; }
+  .guide-header { padding: 12px 14px; }
+}

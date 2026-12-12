@@ -138,7 +138,7 @@ def overview(db: MongoStore, start: date, end: date) -> dict:
     need_contacts = [row["_id"] for row in ready_profiles if row.get("hide_until_contacts_verified")]
     published = accounts.count_documents({"role": "doctor", "suspended_at": None, "$or": [
         {"_id": {"$in": all_public}},
-        {"_id": {"$in": need_contacts}, "email_verified_at": {"$ne": None}, "phone_verified_at": {"$ne": None}},
+        {"_id": {"$in": need_contacts}, "email_verified_at": {"$ne": None}},
     ]})
     return {"start": start, "end": end, "as_of": now, "accounts": accounts.count_documents({}),
             "patients": accounts.count_documents({"role": "patient"}),

@@ -1,0 +1,76 @@
+
+  VITE v6.4.6  ready in 754 ms
+
+  ➜  Local:   http://127.0.0.1:5173/
+  ➜  press h + enter to show help
+11:02:15 am [vite] (client) hmr update /src/App.tsx, /src/Account.tsx, /src/ui.tsx, /src/Notifications.tsx, /src/Prescriptions.tsx, /src/AdminDashboard.tsx, /src/Dashboards.tsx, /src/Directory.tsx, /src/UrgentBooking.tsx, /src/Appointments.tsx, /src/AdminSections.tsx, /src/AdminData.tsx
+11:02:15 am [vite] (client) hmr update /src/App.tsx, /src/Account.tsx, /src/ui.tsx, /src/Notifications.tsx, /src/Prescriptions.tsx, /src/AdminDashboard.tsx, /src/Dashboards.tsx, /src/Directory.tsx, /src/UrgentBooking.tsx, /src/Appointments.tsx, /src/AdminSections.tsx, /src/AdminData.tsx
+11:02:15 am [vite] (client) hmr invalidate /src/Account.tsx Could not Fast Refresh ("AuthContext" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:02:15 am [vite] (client) hmr update /src/App.tsx, /src/Notifications.tsx, /src/Prescriptions.tsx, /src/AdminDashboard.tsx, /src/Dashboards.tsx, /src/Directory.tsx, /src/UrgentBooking.tsx, /src/Appointments.tsx, /src/AdminSections.tsx, /src/AdminData.tsx
+11:02:15 am [vite] (client) hmr invalidate /src/Prescriptions.tsx Could not Fast Refresh ("emptyPrescription" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:02:15 am [vite] (client) hmr update /src/App.tsx, /src/Appointments.tsx
+11:02:15 am [vite] (client) hmr invalidate /src/Appointments.tsx Could not Fast Refresh ("loadScript" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:02:15 am [vite] (client) hmr update /src/App.tsx, /src/Dashboards.tsx, /src/UrgentBooking.tsx, /src/AdminSections.tsx
+11:02:15 am [vite] (client) hmr invalidate /src/AdminData.tsx Could not Fast Refresh ("adminPath" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:02:15 am [vite] (client) hmr update /src/AdminDashboard.tsx, /src/AdminSections.tsx
+11:02:19 am [vite] (client) hmr update /src/Account.tsx
+11:02:19 am [vite] (client) hmr invalidate /src/Account.tsx Could not Fast Refresh ("AuthContext" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:02:19 am [vite] (client) hmr update /src/App.tsx, /src/Notifications.tsx, /src/Prescriptions.tsx, /src/AdminDashboard.tsx, /src/Dashboards.tsx, /src/Directory.tsx, /src/UrgentBooking.tsx, /src/Appointments.tsx, /src/AdminSections.tsx, /src/AdminData.tsx
+11:02:20 am [vite] (client) hmr invalidate /src/Prescriptions.tsx Could not Fast Refresh ("emptyPrescription" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:02:20 am [vite] (client) hmr update /src/App.tsx, /src/Appointments.tsx
+11:02:20 am [vite] (client) hmr invalidate /src/Appointments.tsx Could not Fast Refresh ("loadScript" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:02:20 am [vite] (client) hmr update /src/App.tsx, /src/Dashboards.tsx, /src/UrgentBooking.tsx, /src/AdminSections.tsx
+11:02:20 am [vite] (client) hmr invalidate /src/AdminData.tsx Could not Fast Refresh ("adminPath" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:02:20 am [vite] (client) hmr update /src/AdminDashboard.tsx, /src/AdminSections.tsx
+11:02:56 am [vite] (client) hmr update /src/UrgentBooking.tsx
+11:04:04 am [vite] (client) hmr update /src/Account.tsx
+11:04:04 am [vite] (client) hmr invalidate /src/Account.tsx Could not Fast Refresh ("AuthContext" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:04:04 am [vite] (client) hmr update /src/App.tsx, /src/Notifications.tsx, /src/Prescriptions.tsx, /src/AdminDashboard.tsx, /src/Dashboards.tsx, /src/Directory.tsx, /src/UrgentBooking.tsx, /src/Appointments.tsx, /src/AdminSections.tsx, /src/AdminData.tsx
+11:04:05 am [vite] (client) hmr invalidate /src/Prescriptions.tsx Could not Fast Refresh ("emptyPrescription" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:04:05 am [vite] (client) hmr update /src/App.tsx, /src/Appointments.tsx
+11:04:05 am [vite] (client) hmr invalidate /src/Appointments.tsx Could not Fast Refresh ("loadScript" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:04:05 am [vite] (client) hmr update /src/App.tsx, /src/Dashboards.tsx, /src/UrgentBooking.tsx, /src/AdminSections.tsx
+11:04:05 am [vite] (client) hmr invalidate /src/AdminData.tsx Could not Fast Refresh ("adminPath" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:04:05 am [vite] (client) hmr update /src/AdminDashboard.tsx, /src/AdminSections.tsx
+11:04:08 am [vite] (client) hmr update /src/styles.css
+11:16:20 am [vite] (client) hmr update /src/Account.tsx
+11:16:20 am [vite] (client) hmr invalidate /src/Account.tsx Could not Fast Refresh ("AuthContext" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:16:20 am [vite] (client) hmr update /src/App.tsx, /src/Notifications.tsx, /src/Prescriptions.tsx, /src/AdminDashboard.tsx, /src/Dashboards.tsx, /src/Directory.tsx, /src/UrgentBooking.tsx, /src/Appointments.tsx, /src/AdminSections.tsx, /src/AdminData.tsx
+11:16:21 am [vite] (client) hmr invalidate /src/Prescriptions.tsx Could not Fast Refresh ("emptyPrescription" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:16:21 am [vite] (client) hmr update /src/App.tsx, /src/Appointments.tsx
+11:16:21 am [vite] (client) hmr invalidate /src/Appointments.tsx Could not Fast Refresh ("loadScript" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:16:21 am [vite] (client) hmr update /src/App.tsx, /src/Dashboards.tsx, /src/UrgentBooking.tsx, /src/AdminSections.tsx
+11:16:21 am [vite] (client) hmr invalidate /src/AdminData.tsx Could not Fast Refresh ("adminPath" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+11:16:21 am [vite] (client) hmr update /src/AdminDashboard.tsx, /src/AdminSections.tsx
+11:33:53 am [vite] (client) hmr update /src/styles.css
+11:47:24 am [vite] (client) hmr update /src/AdminSections.tsx
+11:47:29 am [vite] (client) hmr update /src/admin.css
+11:48:02 am [vite] (client) hmr update /src/AdminSections.tsx
+11:48:07 am [vite] (client) hmr update /src/admin.css
+11:54:29 am [vite] (client) hmr update /src/home.css
+12:07:28 pm [vite] (client) hmr update /src/Account.tsx
+12:13:33 pm [vite] (client) hmr update /src/Account.tsx
+12:13:33 pm [vite] (client) hmr invalidate /src/Account.tsx Could not Fast Refresh (new export)
+12:13:33 pm [vite] (client) hmr update /src/App.tsx, /src/Notifications.tsx, /src/Prescriptions.tsx, /src/AdminDashboard.tsx, /src/Dashboards.tsx, /src/Directory.tsx, /src/UrgentBooking.tsx, /src/Appointments.tsx, /src/AdminSections.tsx, /src/AdminData.tsx
+12:13:34 pm [vite] (client) hmr invalidate /src/Prescriptions.tsx Could not Fast Refresh ("emptyPrescription" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+12:13:34 pm [vite] (client) hmr update /src/App.tsx, /src/Appointments.tsx
+12:13:34 pm [vite] (client) hmr invalidate /src/Appointments.tsx Could not Fast Refresh ("loadScript" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+12:13:34 pm [vite] (client) hmr update /src/App.tsx, /src/Dashboards.tsx, /src/UrgentBooking.tsx, /src/AdminSections.tsx
+12:13:34 pm [vite] (client) hmr invalidate /src/AdminData.tsx Could not Fast Refresh ("adminPath" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+12:13:34 pm [vite] (client) hmr update /src/AdminDashboard.tsx, /src/AdminSections.tsx
+12:13:36 pm [vite] (client) hmr update /src/App.tsx
+12:59:58 pm [vite] (client) hmr update /src/App.tsx, /src/Account.tsx, /src/ui.tsx, /src/Notifications.tsx, /src/Prescriptions.tsx, /src/AdminDashboard.tsx, /src/Dashboards.tsx, /src/Directory.tsx, /src/UrgentBooking.tsx, /src/Appointments.tsx, /src/AdminSections.tsx, /src/AdminData.tsx
+12:59:58 pm [vite] (client) hmr invalidate /src/Account.tsx Could not Fast Refresh ("AuthContext" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+12:59:58 pm [vite] (client) hmr update /src/App.tsx, /src/Notifications.tsx, /src/Prescriptions.tsx, /src/AdminDashboard.tsx, /src/Dashboards.tsx, /src/Directory.tsx, /src/UrgentBooking.tsx, /src/Appointments.tsx, /src/AdminSections.tsx, /src/AdminData.tsx
+12:59:58 pm [vite] (client) hmr invalidate /src/Prescriptions.tsx Could not Fast Refresh ("emptyPrescription" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+12:59:58 pm [vite] (client) hmr update /src/App.tsx, /src/Appointments.tsx
+12:59:58 pm [vite] (client) hmr invalidate /src/Appointments.tsx Could not Fast Refresh ("loadScript" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+12:59:58 pm [vite] (client) hmr update /src/App.tsx, /src/Dashboards.tsx, /src/UrgentBooking.tsx, /src/AdminSections.tsx
+12:59:58 pm [vite] (client) hmr invalidate /src/AdminData.tsx Could not Fast Refresh ("adminPath" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+12:59:58 pm [vite] (client) hmr update /src/AdminDashboard.tsx, /src/AdminSections.tsx
+1:00:01 pm [vite] (client) hmr update /src/Dashboards.tsx
+1:00:04 pm [vite] (client) hmr update /src/Notifications.tsx
+1:00:08 pm [vite] (client) hmr update /src/Appointments.tsx
+1:00:08 pm [vite] (client) hmr invalidate /src/Appointments.tsx Could not Fast Refresh ("loadScript" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+1:00:08 pm [vite] (client) hmr update /src/App.tsx, /src/Dashboards.tsx, /src/UrgentBooking.tsx, /src/AdminSections.tsx
+1:00:11 pm [vite] (client) hmr update /src/App.tsx

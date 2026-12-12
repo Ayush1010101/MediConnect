@@ -9,8 +9,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import db
+from . import db, google_calendar, payments, video_meetings
 from .api import admin, appointments, auth, doctors, guests, notifications
+from .api import google_calendar as google_calendar_routes
 from .api import prescriptions as prescription_routes
 from .contact_verification import email_configured
 from .db import MongoStore, get_store
@@ -52,11 +53,20 @@ async def notification_email_loop():
         await asyncio.sleep(15)
 
 
+async def video_meeting_loop(config: google_calendar.Settings):
+    while True:
+        try:
+            await asyncio.to_thread(lambda: video_meetings.process_video_meetings(db.store(), config))
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Google Meet worker could not run (%s)", type(exc).__name__)
+        await asyncio.sleep(15)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     tasks = []
     if get_store not in _app.dependency_overrides:
-        if os.getenv("RAZORPAY_KEY_ID", "").startswith("rzp_test_") and os.getenv("RAZORPAY_KEY_SECRET"):
+        if payments.configured():
             tasks.append(asyncio.create_task(payment_loop()))
         if (os.getenv("PRESCRIPTION_GOOGLE_PROJECT") or os.getenv("GEMINI_API_KEY")
                 or os.getenv("PRESCRIPTIONS_ENABLED") == "1"):
@@ -68,6 +78,11 @@ async def lifespan(_app: FastAPI):
                 tasks.append(asyncio.create_task(notification_email_loop()))
             else:
                 logging.getLogger(__name__).warning("Notification email is enabled but the email provider is not configured.")
+        calendar_config = google_calendar.settings()
+        if calendar_config:
+            tasks.append(asyncio.create_task(video_meeting_loop(calendar_config)))
+        if google_calendar.enabled() and not video_meetings.bookable():
+            logging.getLogger(__name__).warning("Google Meet bookings require Google Calendar and notification email configuration.")
     try:
         yield
     finally:
@@ -99,8 +114,7 @@ async def same_origin_writes(request: Request, call_next):
         if origin and origin not in allowed:
             return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
     response = await call_next(request)
-    if request.url.path.startswith(("/api/v1/auth/", "/api/v1/guest/", "/api/v1/appointments", "/api/v1/admin/",
-                                    "/api/v1/doctors", "/api/v1/notifications")):
+    if request.url.path.startswith("/api/v1/"):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -112,6 +126,7 @@ app.include_router(notifications.router, prefix="/api/v1")
 app.include_router(prescription_routes.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(guests.router, prefix="/api/v1")
+app.include_router(google_calendar_routes.router, prefix="/api/v1")
 
 
 @app.get("/api/v1/health")
@@ -121,13 +136,15 @@ def health(db: MongoStore = Depends(get_store)):
 
 
 static_dir = Path(__file__).resolve().parent / "static"
-if static_dir.exists():
+if (static_dir / "index.html").is_file() and (static_dir / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
 
-    @app.get("/{path:path}", include_in_schema=False)
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def frontend(path: str):
-        if path.startswith("api/"):
+        if path == "api" or path.startswith("api/"):
             return JSONResponse({"detail": "Not found"}, status_code=404)
+        if path in {"lumiaq", "lumiaq/"}:
+            path = "lumiaq/index.html"
         target = (static_dir / path).resolve()
         if target.is_relative_to(static_dir) and target.is_file():
             return FileResponse(target)

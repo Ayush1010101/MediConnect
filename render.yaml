@@ -25,12 +25,7 @@ services:
         sync: false
       - key: RESEND_API_KEY
         sync: false
-      - key: TWILIO_ACCOUNT_SID
-        sync: false
-      - key: TWILIO_AUTH_TOKEN
-        sync: false
-      - key: TWILIO_MESSAGING_SERVICE_SID
-        sync: false
+      # Configure GOOGLE_CALENDAR_* secrets, GOOGLE_MEET_ENABLED and NOTIFICATION_EMAIL_ENABLED in the dashboard when enabling Google Meet.
       - key: APP_ENV
         value: production
       - key: PRESCRIPTION_AI_PROVIDER

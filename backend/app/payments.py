@@ -8,12 +8,16 @@ from fastapi import HTTPException
 BASE_URL = "https://api.razorpay.com/v1"
 
 
+def configured() -> bool:
+    return os.getenv("RAZORPAY_KEY_ID", "").startswith(("rzp_test_", "rzp_live_")) and bool(
+        os.getenv("RAZORPAY_KEY_SECRET")
+    )
+
+
 def credentials() -> tuple[str, str]:
-    key = os.getenv("RAZORPAY_KEY_ID", "")
-    secret = os.getenv("RAZORPAY_KEY_SECRET", "")
-    if not key.startswith("rzp_test_") or not secret:
-        raise HTTPException(503, "Razorpay test keys are not configured")
-    return key, secret
+    if not configured():
+        raise HTTPException(503, "Razorpay keys are not configured")
+    return os.environ["RAZORPAY_KEY_ID"], os.environ["RAZORPAY_KEY_SECRET"]
 
 
 def create_order(amount_paise: int, receipt: str) -> dict:

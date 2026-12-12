@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 from ..db import MongoStore, as_utc, get_store, utcnow
 from ..models import Notification, User
-from ..notifications import APPLICATION_KINDS, DOCTOR_BOOKING_KINDS
+from ..notifications import APPLICATION_KINDS, DOCTOR_BOOKING_KINDS, video_notice_details
 from ..security import current_user
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -24,12 +24,23 @@ def notice_dict(item: Notification) -> dict:
 
 
 def notice_target(item: Notification, user: User) -> dict | None:
-    doctor_dashboard = user.role == "doctor" and not user.admin_access
-    if item.kind in APPLICATION_KINDS and doctor_dashboard:
+    if item.kind in APPLICATION_KINDS and user.role == "doctor":
         return {"type": "doctor_profile"}
-    if item.appointment_id and (item.kind not in DOCTOR_BOOKING_KINDS or doctor_dashboard):
-        return {"type": "appointment", "appointment_id": item.appointment_id}
-    return None
+    doctor_notice = item.kind in DOCTOR_BOOKING_KINDS or item.kind == "doctor_video_ready"
+    if not item.appointment_id or (doctor_notice and user.role != "doctor"):
+        return None
+    target = {"type": "appointment", "appointment_id": item.appointment_id}
+    if doctor_notice and user.admin_access:
+        target["practice"] = True
+    return target
+
+
+def inbox_item(db: MongoStore, item: Notification, user: User) -> dict:
+    result = {**notice_dict(item), "target": notice_target(item, user)}
+    details = video_notice_details(db, item)
+    if details:
+        result["meeting_url"] = details[0]
+    return result
 
 
 @router.get("")
@@ -53,7 +64,7 @@ def inbox(before_id: Annotated[int | None, Query(gt=0, le=MAX_ID)] = None,
         page["$or"] = [{"created_at": {"$lt": cursor.created_at}},
                        {"created_at": cursor.created_at, "_id": {"$lt": before_id}}]
     rows = db.find(Notification, page, sort=NEWEST, limit=PAGE_SIZE + 1)
-    return {"items": [{**notice_dict(item), "target": notice_target(item, user)} for item in rows[:PAGE_SIZE]],
+    return {"items": [inbox_item(db, item, user) for item in rows[:PAGE_SIZE]],
             "unread_count": db.database.notifications.count_documents({**scope, "read_at": None}),
             "next_before_id": rows[PAGE_SIZE - 1].id if len(rows) > PAGE_SIZE else None,
             "through_id": through_id}

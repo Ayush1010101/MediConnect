@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Bell, ArrowRight, LoaderCircle, X } from 'lucide-react'
+import { useAuth } from './Account'
 import { ApiError, api, dateTime } from './api'
 import type { Notice, NotificationInbox } from './api'
 import { Loading } from './ui'
@@ -9,14 +10,16 @@ const INBOX_PATH = '/notifications/inbox'
 const REFRESH_INTERVAL = 30_000
 const noticeRowId = (id: number) => `notification-row-${id}`
 
-function noticeHref(target: Notice['target']) {
-  if (target?.type === 'appointment') return `/dashboard?appointment=${target.appointment_id}`
-  if (target?.type === 'doctor_profile') return '/dashboard?tab=profile'
+function noticeHref(target: Notice['target'], practicePath: string) {
+  if (target?.type === 'appointment') return `${target.practice ? practicePath : '/dashboard'}?appointment=${target.appointment_id}`
+  if (target?.type === 'doctor_profile') return `${practicePath}?tab=profile`
   return null
 }
 
 export function Notifications({ onOpen }: { onOpen: () => void }) {
   const { key } = useLocation()
+  const { user } = useAuth()
+  const practicePath = user?.role === 'admin' && user.practice_access ? '/practice' : '/dashboard'
   const [open, setOpen] = useState(false)
   const [inbox, setInbox] = useState<NotificationInbox | null>(null)
   const [error, setError] = useState('')
@@ -188,7 +191,7 @@ export function Notifications({ onOpen }: { onOpen: () => void }) {
       {inbox && inbox.items.length === 0 && <p>No notifications yet.</p>}
       {!!inbox?.items.length && <ul className="notice-list">
         {inbox.items.map(item => {
-          const href = noticeHref(item.target)
+          const href = noticeHref(item.target, practicePath)
           return <li key={item.id} id={noticeRowId(item.id)} tabIndex={-1} className={`notice-item${item.read_at ? '' : ' unread'}`}>
             <div className="notice-message">
               {!item.read_at && <span className="notice-unread-label">Unread</span>}
@@ -196,6 +199,8 @@ export function Notifications({ onOpen }: { onOpen: () => void }) {
               <time dateTime={item.created_at}>{dateTime(item.created_at)}</time>
             </div>
             <div className="notice-actions">
+              {item.meeting_url && <a href={item.meeting_url} target="_blank" rel="noopener noreferrer"
+                onClick={() => { if (!item.read_at) void markRead(item.id) }}>Join Google Meet <ArrowRight size={14} aria-hidden="true" /></a>}
               {href && <Link to={href} onClick={() => { if (!item.read_at) void markRead(item.id) }}>
                 {item.target?.type === 'appointment' ? 'View appointment' : 'View profile'} <ArrowRight size={14} aria-hidden="true" />
               </Link>}

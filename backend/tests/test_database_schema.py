@@ -27,12 +27,14 @@ def test_failed_preflight_does_not_change_the_database(monkeypatch):
 def test_schema_setup_can_be_repeated_without_rewriting_business_documents(monkeypatch):
     database = Mock()
     database.list_collection_names.return_value = list(FIELDS)
+    database.guestpatients.index_information.side_effect = [{"phone_1": {"unique": True}}, {}]
     monkeypatch.setattr(database_schema, "audit_database", lambda db: {"issues": []})
     monkeypatch.setattr(database_schema, "ensure_indexes", lambda db: None)
     apply_schema(database)
     apply_schema(database)
     assert database.command.call_count == 2 * len(FIELDS)
     database.create_collection.assert_not_called()
+    database.guestpatients.drop_index.assert_called_once_with("phone_1")
     database.schema_migrations.update_one.assert_called()
     for call in database.schema_migrations.update_one.call_args_list:
         assert set(call.args[1]) == {"$setOnInsert"}

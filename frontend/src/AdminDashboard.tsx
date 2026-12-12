@@ -163,7 +163,7 @@ function Overview({ range, revision }: { range: ReportRange; revision: number })
         <Metric title="Doctors" value={number(data.doctors)} detail={number(data.published_doctors) + ' publicly listed · All time'} icon={Stethoscope} />
         <Metric title="Confirmed bookings" value={number(data.totals.bookings)} detail={number(data.totals.cancellations) + ' cancellations in period'} icon={CalendarDays} />
         <Metric title="Booked slots" value={number(data.totals.booked_slots)} detail={'Of ' + number(data.totals.slots) + ' scheduled slots'} icon={Clock3} />
-        <Metric title="Captured payments" value={rupees(data.totals.gross_paise)} detail={number(data.totals.payments) + ' Razorpay test captures'} icon={CreditCard} />
+        <Metric title="Captured payments" value={rupees(data.totals.gross_paise)} detail={number(data.totals.payments) + ' Razorpay captures'} icon={CreditCard} />
         <Metric title="Net after refunds" value={rupees(data.totals.net_paise)} detail={rupees(data.totals.refunded_paise) + ' in processed refunds'} icon={ChartNoAxesCombined} />
       </div>
       <div className="admin-chart-grid content-enter">
