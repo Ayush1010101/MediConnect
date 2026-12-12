@@ -5,8 +5,10 @@ import os
 import secrets
 import smtplib
 import ssl
+import time
 from datetime import timedelta
 from email.message import EmailMessage
+from email.utils import parseaddr
 
 import httpx
 from fastapi import HTTPException
@@ -20,6 +22,7 @@ RESEND_INTERVAL = timedelta(minutes=1)
 MAX_ATTEMPTS = 5
 VERIFICATION_EMAIL_SUBJECT = "Your MediConnect verification code"
 FAILED_DELIVERY_STATUSES = ("failed", "undelivered", "canceled")
+RESEND_SETTINGS = ("RESEND_API_KEY", "OTP_EMAIL_FROM")
 log = logging.getLogger(__name__)
 
 
@@ -91,14 +94,50 @@ def deliver_smtp_email(destination: str, message: str, *, subject: str, message_
 
 
 def email_provider() -> str:
+    # Render Free blocks SMTP, including when a local .env was imported.
+    if os.getenv("RENDER") == "true":
+        return "resend"
     return os.getenv("OTP_EMAIL_PROVIDER", "resend").strip().lower()
 
 
 def email_configured() -> bool:
     if email_provider() == "smtp":
         return all(os.getenv(name, "").strip() for name in ("SMTP_USERNAME", "SMTP_PASSWORD"))
-    return email_provider() == "resend" and all(
-        os.getenv(name, "").strip() for name in ("RESEND_API_KEY", "OTP_EMAIL_FROM"))
+    return email_provider() == "resend" and all(os.getenv(name, "").strip() for name in RESEND_SETTINGS)
+
+
+def check_otp_configuration() -> None:
+    if len(os.getenv("OTP_SECRET", "").encode()) < 32:
+        log.warning("OTP delivery requires OTP_SECRET with at least 32 bytes.")
+    if email_provider() != "resend":
+        return
+    missing = [name for name in RESEND_SETTINGS if not os.getenv(name, "").strip()]
+    if missing:
+        log.warning("Resend email delivery is missing %s.", ", ".join(missing))
+    else:
+        sender = parseaddr(os.environ["OTP_EMAIL_FROM"])[1].lower()
+        if "@" not in sender or sender.endswith(("@gmail.com", "@resend.dev")):
+            log.warning("Set OTP_EMAIL_FROM to an address on your verified Resend domain for production delivery.")
+
+
+def _send_resend(payload: dict, idempotency_key: str | None) -> None:
+    # Queued notifications supply their own key and handle retries in the worker.
+    # For OTPs, retry a lost response once without sending a duplicate email.
+    headers = {"Authorization": f"Bearer {os.environ['RESEND_API_KEY'].strip()}",
+               "Idempotency-Key": idempotency_key or secrets.token_hex(16)}
+    attempts = 1 if idempotency_key else 2
+    for attempt in range(attempts):
+        try:
+            response = httpx.post("https://api.resend.com/emails", headers=headers, json=payload, timeout=8)
+            _check_delivery_response(response)
+            return
+        except httpx.HTTPStatusError as exc:
+            if attempt + 1 == attempts or exc.response.status_code not in (500, 502, 503, 504):
+                raise
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+            if attempt + 1 == attempts:
+                raise
+        time.sleep(0.5)
 
 
 def deliver_email(destination: str, subject: str, message: str, *, idempotency_key: str | None = None) -> None:
@@ -108,13 +147,8 @@ def deliver_email(destination: str, subject: str, message: str, *, idempotency_k
         deliver_smtp_email(destination, message, subject=subject, message_id=message_id)
         return
     if provider == "resend" and email_configured():
-        headers = {"Authorization": f"Bearer {os.environ['RESEND_API_KEY'].strip()}"}
-        if idempotency_key:
-            headers["Idempotency-Key"] = idempotency_key
-        response = httpx.post("https://api.resend.com/emails", headers=headers,
-                              json={"from": os.environ["OTP_EMAIL_FROM"].strip(), "to": [destination],
-                                    "subject": subject, "text": message}, timeout=8)
-        _check_delivery_response(response)
+        _send_resend({"from": os.environ["OTP_EMAIL_FROM"].strip(), "to": [destination],
+                      "subject": subject, "text": message}, idempotency_key)
         return
     raise HTTPException(503, "Email delivery provider is not configured.")
 

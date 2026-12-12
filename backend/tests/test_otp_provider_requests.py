@@ -25,7 +25,10 @@ def resend_config(monkeypatch):
     monkeypatch.setenv("OTP_EMAIL_FROM", "MediConnect <accounts@example.com>")
 
 
-def test_email_verification_uses_resend_and_the_entered_destination(monkeypatch, resend_config):
+def test_render_uses_resend_even_with_local_smtp_settings(monkeypatch, resend_config, smtp_account):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("OTP_EMAIL_FROM", "MediConnect <accounts@example.com>")
+    factory, _ = smtp_account
     def handle(request):
         assert request.method == "POST"
         assert request.url.host == "api.resend.com"
@@ -40,6 +43,43 @@ def test_email_verification_uses_resend_and_the_entered_destination(monkeypatch,
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         monkeypatch.setattr(httpx, "post", client.post)
         deliver_code("patient@example.com", "381256")
+    factory.assert_not_called()
+
+
+def test_render_missing_key_never_falls_back_to_smtp(monkeypatch, smtp_account, caplog):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    factory, _ = smtp_account
+    otp.check_otp_configuration()
+    assert "RESEND_API_KEY" in caplog.text
+    assert "synthetic-app-password" not in caplog.text
+    assert not otp.email_configured()
+    with pytest.raises(HTTPException) as exc:
+        deliver_code("patient@example.com", "381256")
+    assert exc.value.status_code == 503
+    factory.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["timeout", "unavailable"])
+def test_resend_retries_same_message_once_with_same_key(monkeypatch, resend_config, failure):
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if len(requests) == 1:
+            if failure == "timeout":
+                raise httpx.ReadTimeout("lost response", request=request)
+            return httpx.Response(503)
+        return httpx.Response(200, json={"id": "accepted"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        monkeypatch.setattr(httpx, "post", client.post)
+        deliver_code("patient@example.com", "123456")
+        deliver_code("patient@example.com", "654321")
+    first, retry, replacement = requests
+    assert first.content == retry.content
+    assert first.headers["Idempotency-Key"] == retry.headers["Idempotency-Key"]
+    assert replacement.headers["Idempotency-Key"] != first.headers["Idempotency-Key"]
 
 
 @pytest.mark.parametrize("payload", [{}, {"id": " "}, {"id": "email-example", "status": "failed"}])
@@ -148,6 +188,7 @@ def test_guest_retries_an_email_delivery_failure_and_uses_the_code_once(monkeypa
 
 @pytest.fixture
 def smtp_account(monkeypatch):
+    monkeypatch.delenv("RENDER", raising=False)
     monkeypatch.setenv("OTP_EMAIL_PROVIDER", "smtp")
     monkeypatch.setenv("SMTP_HOST", "smtp.gmail.com")
     monkeypatch.setenv("SMTP_PORT", "587")

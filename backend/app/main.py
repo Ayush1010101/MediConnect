@@ -13,7 +13,7 @@ from . import db, google_calendar, payments, video_meetings
 from .api import admin, appointments, auth, doctors, guests, notifications
 from .api import google_calendar as google_calendar_routes
 from .api import prescriptions as prescription_routes
-from .contact_verification import email_configured
+from .contact_verification import check_otp_configuration, email_configured
 from .db import MongoStore, get_store
 from .notifications import email_enabled, process_notification_email
 from .prescriptions import process_prescriptions, settings as prescription_settings
@@ -66,6 +66,7 @@ async def video_meeting_loop(config: google_calendar.Settings):
 async def lifespan(_app: FastAPI):
     tasks = []
     if get_store not in _app.dependency_overrides:
+        check_otp_configuration()
         if payments.configured():
             tasks.append(asyncio.create_task(payment_loop()))
         if (os.getenv("PRESCRIPTION_GOOGLE_PROJECT") or os.getenv("GEMINI_API_KEY")

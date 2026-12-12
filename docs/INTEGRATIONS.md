@@ -23,7 +23,22 @@ If the request fails with SMTP 535, check that the App Password belongs to the a
 
 ### Resend over HTTPS
 
-Set `OTP_EMAIL_PROVIDER=resend`, `RESEND_API_KEY` and `OTP_EMAIL_FROM`. Use a sender on your verified domain. The Render free plan blocks SMTP ports, so use an HTTPS provider for that deployment. [Resend API](https://resend.com/docs/api-reference/emails/send-email) · [Render free service limits](https://render.com/docs/free#other-limitations)
+MediConnect uses the [Resend HTTPS API](https://resend.com/docs/api-reference/emails/send-email) for account verification, guest booking codes, password resets and enabled notification emails on Render. The backend detects [Render's built-in `RENDER=true` variable](https://render.com/docs/environment-variables) and ignores the local SMTP selection because [Render Free blocks SMTP ports](https://render.com/docs/free#other-limitations).
+
+1. [Verify your sending domain](https://resend.com/domains) in Resend. The [resend.dev test sender](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain) can only email your own Resend account.
+2. Create a [Resend API key](https://resend.com/api-keys) with sending access to that domain.
+3. In the Render service's **Environment** page, set the following backend variables. Keep secrets out of Git and the frontend.
+
+| Variable | Value |
+| --- | --- |
+| `RESEND_API_KEY` | The sending key from Resend |
+| `OTP_EMAIL_FROM` | `MediConnect <otp@yourdomain.com>` with your verified domain |
+| `OTP_EMAIL_PROVIDER` | `resend` (already set in `render.yaml`) |
+| `OTP_SECRET` | A stable random secret of at least 32 bytes. The Blueprint generates one for a new service. For a manual deployment, use the command above. |
+
+4. Save and redeploy. Check startup logs for missing settings. Request a code from the verification page, check the delivery status in Resend, then enter the code in MediConnect. For a 403 response, check the API key's domain permissions and sender address.
+
+For local Resend testing, set the same variables in `backend/.env` and restart FastAPI. Replace any Gmail sender address with the verified Resend sender.
 
 ## Checkout, refunds and video visits
 
