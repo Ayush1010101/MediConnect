@@ -47,144 +47,141 @@ const COMP_COLORS = ["#E07B54","#A78BFA","#38BDF8","#F472B6","#8B7FFF"];
 //  MOCK DATA  —  replace with API responses
 // ══════════════════════════════════════════════════════════════
 const MOCK_YOUR_BRAND = {
-  id: "b1", name: "NovaBrand Co.", logo: "N",
-  overallSentiment: 78, avgRating: 4.2, totalReviews: 14820,
+  id: "b1", name: "MediConnect Care", logo: "M",
+  overallSentiment: 82, avgRating: 4.2, totalReviews: 15640,
   products: [
-    { id:"p1", name:"Wireless Earbuds Pro",     sku:"SKU-8821", category:"Electronics", sentiment:82, rating:4.3, reviews:2841, trend:+6.2 },
-    { id:"p2", name:"Cold Press Juicer 800W",   sku:"SKU-5590", category:"Appliances",  sentiment:91, rating:4.6, reviews:3672, trend:+11.3 },
-    { id:"p3", name:"SPF 50+ Sunscreen 100ml",  sku:"SKU-7741", category:"Skincare",    sentiment:34, rating:2.9, reviews:887,  trend:-18.7 },
-    { id:"p4", name:"Bamboo Yoga Mat 6mm",      sku:"SKU-3312", category:"Fitness",     sentiment:61, rating:3.8, reviews:1204, trend:-4.1 },
-    { id:"p5", name:"DNA Ancestry Test Kit",    sku:"SKU-1092", category:"Biotech",     sentiment:88, rating:4.5, reviews:1043, trend:+4.5 },
+    { id:"p1", name:"Paracetamol 500 mg Tablets", sku:"MED-2001", category:"Pain & Fever Relief", strength:"500 mg", form:"Tablet", sentiment:88, rating:4.5, reviews:2841, trend:+5.2 },
+    { id:"p2", name:"ORS Powder Sachets — 21.8 g", sku:"MED-2002", category:"Rehydration & Electrolytes", strength:"21.8 g", form:"Oral powder", sentiment:92, rating:4.6, reviews:1934, trend:+7.4 },
+    { id:"p3", name:"Cetirizine 10 mg Tablets", sku:"MED-2003", category:"Allergy Relief", strength:"10 mg", form:"Tablet", sentiment:84, rating:4.3, reviews:2164, trend:+3.8 },
+    { id:"p4", name:"Antacid Chewable Tablets", sku:"MED-2004", category:"Digestive Health", strength:"500 mg + 100 mg", form:"Chewable tablet", sentiment:58, rating:3.7, reviews:978, trend:-8.6 },
+    { id:"p5", name:"Povidone-Iodine 5% Ointment", sku:"MED-2005", category:"Antiseptic & Wound Care", strength:"5% w/w", form:"Topical ointment", sentiment:86, rating:4.4, reviews:842, trend:+4.1 },
   ]
 };
 
 const MOCK_COMPETITORS = [
   {
-    id:"c1", name:"ZenAudio India", color:COMP_COLORS[0], logo:"Z",
-    overallSentiment:72, avgRating:4.0, totalReviews:22400, market:"Electronics",
-    tagline:"Affordable audio & wearables",
+    id:"c1", name:"ReliefCare Pharmaceuticals", color:COMP_COLORS[0], logo:"R",
+    overallSentiment:78, avgRating:4.1, totalReviews:14200, market:"Pain & Fever Relief",
+    tagline:"Everyday OTC pain and fever relief medicines",
     products:[
-      { id:"cp1", name:"ZenBuds X1 Pro",     sentiment:74, rating:4.0, reviews:8200, trend:+2.1 },
-      { id:"cp2", name:"ZenBuds Ultra",       sentiment:68, rating:3.8, reviews:4100, trend:-3.4 },
-      { id:"cp3", name:"ZenHeadphones NC200", sentiment:79, rating:4.2, reviews:6100, trend:+5.0 },
+      { id:"cp1", name:"ReliefCare Paracetamol 500 mg", sentiment:80, rating:4.2, reviews:6100, trend:+2.8 },
+      { id:"cp2", name:"ReliefCare Ibuprofen 200 mg", sentiment:73, rating:3.9, reviews:3900, trend:-1.7 },
     ]
   },
   {
-    id:"c2", name:"PureLife Wellness", color:COMP_COLORS[1], logo:"P",
-    overallSentiment:81, avgRating:4.3, totalReviews:18600, market:"Health & Beauty",
-    tagline:"Premium skincare & wellness",
+    id:"c2", name:"HydraWell Remedies", color:COMP_COLORS[1], logo:"H",
+    overallSentiment:84, avgRating:4.4, totalReviews:18600, market:"Rehydration & Electrolytes",
+    tagline:"Oral rehydration and electrolyte products",
     products:[
-      { id:"cp4", name:"Clear Shield SPF 60",   sentiment:77, rating:4.1, reviews:5200, trend:+8.3 },
-      { id:"cp5", name:"HydraGlow Sunscreen",   sentiment:84, rating:4.5, reviews:3900, trend:+12.1 },
-      { id:"cp6", name:"Pure Vitamin C Serum",  sentiment:88, rating:4.7, reviews:7100, trend:+9.4 },
+      { id:"cp3", name:"HydraWell ORS Sachet 21.8 g", sentiment:86, rating:4.5, reviews:7200, trend:+8.1 },
+      { id:"cp4", name:"HydraWell Orange ORS Powder", sentiment:82, rating:4.3, reviews:5400, trend:+4.4 },
     ]
   },
   {
-    id:"c3", name:"FitCore Gear", color:COMP_COLORS[2], logo:"F",
-    overallSentiment:69, avgRating:3.9, totalReviews:9800, market:"Fitness",
-    tagline:"Sports & fitness equipment",
+    id:"c3", name:"GastroEase Pharma", color:COMP_COLORS[2], logo:"G",
+    overallSentiment:79, avgRating:4.1, totalReviews:9800, market:"Digestive Health",
+    tagline:"Antacid and digestive relief medicines",
     products:[
-      { id:"cp7", name:"FitMat Premium 8mm", sentiment:71, rating:4.0, reviews:3200, trend:+1.2 },
-      { id:"cp8", name:"FitMat Lite 4mm",    sentiment:65, rating:3.7, reviews:2400, trend:-2.8 },
+      { id:"cp5", name:"GastroEase Antacid Chewable Tablets", sentiment:81, rating:4.2, reviews:5200, trend:+1.9 },
+      { id:"cp6", name:"GastroEase Mint Antacid Tablets", sentiment:76, rating:4.0, reviews:3100, trend:-2.1 },
     ]
   },
   {
-    id:"c4", name:"KitchenCraft Pro", color:COMP_COLORS[3], logo:"K",
-    overallSentiment:85, avgRating:4.5, totalReviews:31200, market:"Appliances",
-    tagline:"Professional kitchen appliances",
+    id:"c4", name:"DermaSure Labs", color:COMP_COLORS[3], logo:"D",
+    overallSentiment:85, avgRating:4.5, totalReviews:11200, market:"Topical Medicines",
+    tagline:"Topical antiseptic and skin treatment products",
     products:[
-      { id:"cp9",  name:"SlowPress Juicer 900W", sentiment:88, rating:4.6, reviews:12400, trend:+7.8 },
-      { id:"cp10", name:"ColdMaster Juicer 750W",sentiment:82, rating:4.3, reviews:8800,  trend:+3.2 },
+      { id:"cp7", name:"DermaSure Povidone-Iodine Ointment 5%", sentiment:88, rating:4.6, reviews:6200, trend:+7.8 },
+      { id:"cp8", name:"DermaSure Clotrimazole Cream 1%", sentiment:82, rating:4.3, reviews:5000, trend:+3.2 },
     ]
   },
   {
-    id:"c5", name:"GeneGuard Biotech", color:COMP_COLORS[4], logo:"G",
-    overallSentiment:82, avgRating:4.4, totalReviews:12500, market:"Biotech",
-    tagline:"Personalised genetics & health kits",
+    id:"c5", name:"NasoRelief Healthcare", color:COMP_COLORS[4], logo:"N",
+    overallSentiment:82, avgRating:4.4, totalReviews:12500, market:"Nasal Care",
+    tagline:"Saline nasal care and allergy relief medicines",
     products:[
-      { id:"cp11", name:"GeneScan Ancestry & Health", sentiment:84, rating:4.4, reviews:6200, trend:+3.6 },
-      { id:"cp12", name:"GeneScan Carrier Status Kit", sentiment:80, rating:4.2, reviews:4100, trend:+1.5 }
+      { id:"cp9", name:"NasoRelief Sodium Chloride Nasal Spray 0.65%", sentiment:84, rating:4.4, reviews:6200, trend:+3.6 },
+      { id:"cp10", name:"NasoRelief Cetirizine 10 mg Tablets", sentiment:80, rating:4.2, reviews:4100, trend:+1.5 }
     ]
   }
 ];
 
-// Mock detailed comparison data
 const MOCK_COMPARISON = {
-  "p5_cp11": {
-    yourTopPraise:    ["Highly detailed ancestry breakdown", "Simple cheek-swab collection", "Fast 2-week processing"],
-    yourTopIssues:    ["Privacy concerns", "App interface clunky", "Premium pricing"],
-    theirTopPraise:   ["Comprehensive health reports", "Easy to register kit", "Good customer support"],
-    theirTopIssues:   ["Took 6 weeks for results", "Reports hard to interpret", "Confusing raw data export"],
-    yourReviews: [
-      { text:"The ancestry breakdown was amazingly detailed. Understood my maternal lineage completely. Swab was super simple.", rating:5, platform:"Amazon", date:"2d ago" },
-      { text:"Concerned about where my genetic data is stored. The app requires too many permissions.", rating:3, platform:"Google", date:"4d ago" },
-      { text:"Got my results in exactly 12 days. Very impressed with the quick turnaround.", rating:5, platform:"Amazon", date:"1w ago" },
-    ],
-    theirReviews: [
-      { text:"Loved the health reports, but it took almost 7 weeks to get the email that my results were ready.", rating:3, platform:"Amazon", date:"3d ago" },
-      { text:"The report uses too much medical jargon. I had to Google half the terms to understand my risk levels.", rating:2, platform:"Google", date:"5d ago" },
-      { text:"Excellent customer support when my kit got lost in the mail. They sent a replacement free.", rating:4, platform:"Amazon", date:"1w ago" },
-    ],
-    aiAnalysis: {
-      verdict: "🏆 Processing Speed Advantage — You are beating them on convenience.",
-      summary: "Your DNA Ancestry Test Kit is capturing significant market share due to your 2-week turnaround time (which customers praise heavily) compared to GeneScan's 6-week delay. However, GeneGuard's genetic health reporting is perceived as more comprehensive. Your primary threat is data privacy concerns and clunky app UX, which accounts for 24% of your negative feedback. If you clarify your data deletion policy and streamline app onboarding, you will secure a dominant market lead.",
-      actions: [
-        { priority:"high",  text:"Launch a prominent 'Privacy-First' marketing campaign highlighting your strict data-encryption & 1-click deletion options." },
-        { priority:"high",  text:"Redesign the genetic report dashboard in your mobile app to resolve clunky navigation issues." },
-        { priority:"med",   text:"Introduce basic wellness and health reports to directly challenge GeneGuard's feature set." },
-        { priority:"low",   text:"Highlight the 2-week turnaround advantage in Amazon product listings." },
-      ]
-    }
-  },
   "p1_cp1": {
-    yourTopPraise:    ["Excellent sound quality","Long battery life","Comfortable fit"],
-    yourTopIssues:    ["Bluetooth range","Touch controls unreliable","Case build quality"],
-    theirTopPraise:   ["Great value for money","Simple pairing","Decent sound"],
-    theirTopIssues:   ["Audio quality drops after 3 months","No noise cancellation","Loose fit"],
+    yourTopPraise: ["Clear tablet and strength information", "Convenient strip packaging", "Good value perception"],
+    yourTopIssues: ["Pack information could be larger", "Customers request clearer safety-label visibility", "Brand trust and authenticity questions"],
+    theirTopPraise: ["Recognisable packaging", "Easy-to-read product label", "Wide retail availability"],
+    theirTopIssues: ["Price variation across sellers", "Blister pack opening difficulty", "More detailed product information requested"],
     yourReviews: [
-      { text:"Amazing sound quality, bass is deep and clear. Battery lasts all day easily.", rating:5, platform:"Amazon", date:"3d ago" },
-      { text:"The touch controls keep misfiring. Really frustrating for a ₹3K product.", rating:2, platform:"Flipkart", date:"5d ago" },
-      { text:"Best earbuds I have owned. Call quality is superb too.", rating:5, platform:"Amazon", date:"1w ago" },
+      { text:"The strip is convenient and the product details are easy to understand, but the print could be larger.", rating:4, platform:"Amazon", date:"2d ago" },
+      { text:"Packaging arrived intact. I would like the safety information to be easier to read.", rating:3, platform:"Google", date:"4d ago" },
+      { text:"Clear ingredient and strength information on the listing helped me compare products.", rating:5, platform:"Amazon", date:"1w ago" },
     ],
     theirReviews: [
-      { text:"Good enough for the price. Sound is okay but nothing special.", rating:3, platform:"Amazon", date:"4d ago" },
-      { text:"Started crackling in the right earbud after 2 months. Very disappointed.", rating:1, platform:"Flipkart", date:"6d ago" },
-      { text:"Pairing is easy and battery is decent. Would recommend for budget buyers.", rating:4, platform:"Amazon", date:"1w ago" },
+      { text:"The label is clear and the pack is familiar. Availability is good in my area.", rating:5, platform:"Amazon", date:"3d ago" },
+      { text:"Price changes between sellers make it difficult to compare listings.", rating:3, platform:"Google", date:"5d ago" },
+      { text:"The blister strip is a little difficult to open, but the packaging was secure.", rating:4, platform:"Amazon", date:"1w ago" },
     ],
     aiAnalysis: {
-      verdict: "You Win on Quality. They Win on Value Perception.",
-      summary: "Your Wireless Earbuds Pro has significantly higher sentiment (82% vs 74%) and commands a premium position — customers consistently praise sound quality and battery life. However, your touch control issues are generating 18% of all negative reviews and dragging your score. Fix this one issue and your sentiment could reach 90%+. ZenBuds X1 Pro is winning with budget-conscious buyers who don't need premium features. They aren't a threat on quality — but their review volume (8,200 vs 2,841) means they rank higher on platform search, which affects discovery.",
+      verdict: "Improve Label Clarity and Product Information",
+      summary: "The demo review sample for Paracetamol 500 mg Tablets is positive on packaging convenience and listing clarity. Customers also ask for more legible safety information and consistent seller details. This is a product-listing and customer-experience comparison, not medical advice or a recommendation about treatment.",
       actions: [
-        { priority:"high",  text:"Fix touch control firmware — 18% of your 1-star reviews cite this alone. One update could add 6–8 sentiment points." },
-        { priority:"high",  text:"Generate more reviews — their 8,200 vs your 2,841 means they outrank you in search. Run a review request campaign." },
-        { priority:"med",   text:"Lean into battery life messaging — it's your #1 praised feature and their #3 complained issue. Make it prominent in listings." },
-        { priority:"low",   text:"Improve case build quality — minor complaint but mentioned in 9% of reviews. Easy win on materials." },
+        { priority:"high", text:"Improve readability of the product label and safety information in listing images." },
+        { priority:"high", text:"Standardise strength, pack-size and ingredient details across seller listings." },
+        { priority:"med", text:"Add clear authenticity and authorised-seller information." },
+        { priority:"low", text:"Collect verified feedback on packaging and listing clarity." },
       ]
     }
   },
-  "p3_cp4": {
-    yourTopPraise:   ["Lightweight texture","Non-greasy finish","Fragrance-free"],
-    yourTopIssues:   ["Severe white cast","Pills under makeup","Expensive for quantity"],
-    theirTopPraise:  ["No white cast","Moisturising","Good for sensitive skin"],
-    theirTopIssues:  ["Slightly sticky","Expensive","Takes time to absorb"],
-    yourReviews:[
-      { text:"Terrible white cast. Looks like I applied chalk on my face. Returning this.", rating:1, platform:"Flipkart", date:"2d ago"},
-      { text:"No fragrance, love that. But yes the white cast is real on deeper skin tones.", rating:3, platform:"Amazon", date:"4d ago"},
-      { text:"Very lightweight for SPF. Good for oily skin types.", rating:4, platform:"Google", date:"6d ago"},
+  "p2_cp3": {
+    yourTopPraise: ["Sachet format is convenient", "Preparation information is easy to find", "Good perceived value"],
+    yourTopIssues: ["Preparation directions need stronger visual hierarchy", "Some users mention taste", "Pack-size details need consistency"],
+    theirTopPraise: ["Flavour feedback is positive", "Clear sachet labelling", "Good availability"],
+    theirTopIssues: ["Some users find the flavour too sweet", "Outer carton durability", "More prominent preparation instructions requested"],
+    yourReviews: [
+      { text:"The sachets are easy to store. Please make the preparation directions larger on the pack.", rating:4, platform:"Flipkart", date:"2d ago" },
+      { text:"The product information is clear, although the taste is not for everyone.", rating:3, platform:"Amazon", date:"4d ago" },
+      { text:"Convenient single sachet packaging and a useful product listing.", rating:5, platform:"Google", date:"1w ago" },
     ],
-    theirReviews:[
-      { text:"Finally an SPF that doesn't leave white cast on brown skin! Absolutely love it.", rating:5, platform:"Amazon", date:"3d ago"},
-      { text:"A bit sticky but works great. My skin feels protected without the chalky look.", rating:4, platform:"Flipkart", date:"5d ago"},
-      { text:"Pricey but worth it for the no white cast formula.", rating:4, platform:"Amazon", date:"1w ago"},
+    theirReviews: [
+      { text:"The sachet label is easy to read and the flavour is acceptable.", rating:5, platform:"Amazon", date:"3d ago" },
+      { text:"Preparation details are helpful, but could be more prominent.", rating:4, platform:"Flipkart", date:"5d ago" },
+      { text:"The outer carton was slightly crushed, although sachets were intact.", rating:3, platform:"Amazon", date:"1w ago" },
     ],
     aiAnalysis: {
-      verdict: "⚠️ Critical Gap — Their Formula Solves Your #1 Problem.",
-      summary: "This is your most urgent competitive threat. PureLife's Clear Shield SPF 60 directly addresses the white cast issue that's destroying your sunscreen's reputation (41% of your 1-star reviews mention white cast). They have 77% sentiment vs your 34% — a 43-point gap. Indian consumers with deeper skin tones are specifically switching from your product to theirs. Your formulation needs to change. This is not a marketing problem — it's a product problem.",
+      verdict: "Make Preparation Information Easier to Find",
+      summary: "The illustrative ORS sachet comparison shows positive feedback on convenience and value. The clearest improvement opportunity is the visibility and consistency of preparation information on product packaging and online listings. Follow the approved product label and local regulatory requirements; this comparison does not provide treatment instructions.",
       actions: [
-        { priority:"high",  text:"Reformulate with UV filters that work on deeper skin tones (Tinosorb M/S instead of zinc oxide). This is non-negotiable." },
-        { priority:"high",  text:"Until reformulation: reposition product explicitly for lighter skin tones only. Wrong targeting is generating wrong reviews." },
-        { priority:"med",   text:"Consider launching a 'Invisible SPF' variant targeting Indian skin tones — PureLife proves there's clear demand and willingness to pay." },
-        { priority:"low",   text:"Address pilling issue — second biggest complaint and easy fix with formulation tweaks." },
+        { priority:"high", text:"Give the approved preparation directions a more prominent position on packaging and listings." },
+        { priority:"high", text:"Keep composition, sachet weight and pack-count details consistent across channels." },
+        { priority:"med", text:"Review taste feedback without changing the approved formulation or label claims." },
+        { priority:"low", text:"Improve outer-carton protection during shipping." },
+      ]
+    }
+  },
+  "p4_cp5": {
+    yourTopPraise: ["Compact chewable format", "Clear ingredient list", "Convenient pack size"],
+    yourTopIssues: ["Texture feedback is mixed", "Product information needs stronger readability", "Taste expectations vary"],
+    theirTopPraise: ["Mint flavour receives positive mentions", "Easy-to-open pack", "Clear product listing"],
+    theirTopIssues: ["Some customers dislike the aftertaste", "Price comparisons are difficult", "More detailed ingredient information requested"],
+    yourReviews: [
+      { text:"The pack is convenient, but the texture is a little chalky for my preference.", rating:3, platform:"Amazon", date:"2d ago" },
+      { text:"I appreciate the ingredient information being listed clearly.", rating:4, platform:"Google", date:"4d ago" },
+      { text:"The product details should be easier to read on mobile.", rating:3, platform:"Amazon", date:"1w ago" },
+    ],
+    theirReviews: [
+      { text:"The mint flavour is pleasant and the pack is easy to open.", rating:5, platform:"Amazon", date:"3d ago" },
+      { text:"There is a slight aftertaste, but the listing is informative.", rating:4, platform:"Google", date:"5d ago" },
+      { text:"I would like to see more detail about the ingredients on the product page.", rating:3, platform:"Amazon", date:"1w ago" },
+    ],
+    aiAnalysis: {
+      verdict: "Address Texture Feedback and Listing Clarity",
+      summary: "The illustrative antacid-tablet review sample points to texture and mobile listing readability as the main customer-experience issues. Competitor feedback places more emphasis on flavour and pack usability. Keep all ingredient and product claims aligned with the approved label; this comparison is not a clinical assessment.",
+      actions: [
+        { priority:"high", text:"Improve mobile readability of ingredients, strength and pack-size information." },
+        { priority:"high", text:"Tag and monitor recurring texture and taste themes in verified reviews." },
+        { priority:"med", text:"Add an approved product-information FAQ to the listing." },
+        { priority:"low", text:"Review packaging feedback during the next quality cycle." },
       ]
     }
   }
@@ -965,7 +962,7 @@ export default function CompetitorPage() {
             </div>
             {/* Backend: POST /api/competitors { brand_id, name, url, platforms } */}
             {[
-              { label:"Competitor brand name", placeholder:"e.g. ZenAudio India", type:"text" },
+              { label:"Competitor brand name", placeholder:"e.g. CarePulse Medical", type:"text" },
               { label:"Their website / brand URL", placeholder:"e.g. zenaudio.in", type:"url" },
             ].map((f,i) => (
               <div key={i} style={{ marginBottom:14 }}>

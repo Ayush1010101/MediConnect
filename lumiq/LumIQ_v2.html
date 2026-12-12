@@ -700,7 +700,7 @@ footer{background:var(--bg);padding:60px 5% 40px;border-top:1px solid var(--bord
     </div>
     <div class="testi-card fade-up fade-up-d2">
       <div class="testi-quote">"</div>
-      <div class="testi-text">The topic extraction is the killer feature. We found out that 31% of our skincare reviews mentioned "white cast" — we had no idea. Fixed the formulation, re-launched, and our Flipkart rating went from 2.9 to 4.4 in three months.</div>
+      <div class="testi-text">The topic extraction is the killer feature. We found out that customers repeatedly mentioned unclear preparation directions on our ORS sachet listings. We improved the product information, and the demo review sentiment moved up over the next reporting period.</div>
       <div class="testi-author">
         <div class="testi-avatar" style="background:linear-gradient(135deg,#E84040,#FF6B6B);color:#fff">P</div>
         <div>
@@ -961,24 +961,6 @@ document.querySelectorAll('a[href="#demo"], .btn-pricing, .btn-primary').forEach
     e.preventDefault();
     openAuth('signup');
   });
-});
-
-// Redirect to dashboard on login/signup
-function goToDashboard(event){
-  // Brief visual feedback before redirect
-  const btn = event.target.closest('.auth-btn, .auth-google');
-  if(btn){
-    btn.style.opacity='0.7';
-    btn.textContent='Redirecting…';
-  }
-  setTimeout(() => window.parent.postMessage('go-to-dashboard', window.location.origin), 400);
-}
-// Bind all auth action buttons
-document.querySelectorAll('.auth-btn').forEach(btn=>{
-  btn.addEventListener('click', function(e){ e.preventDefault(); goToDashboard.call(this,e); });
-});
-document.querySelectorAll('.auth-google').forEach(btn=>{
-  btn.addEventListener('click', function(e){ e.preventDefault(); goToDashboard.call(this,e); });
 });
 
 const cursor = document.getElementById('cursor');
